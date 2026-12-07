@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <mutex>
@@ -137,6 +138,10 @@ void apply_move_limit(Eigen::VectorXd& limits, const std::variant<double, std::v
 
 // Default DOF when both velocity and acceleration are scalars.
 constexpr Eigen::Index k_default_dof = 6;
+
+// The arm models the module registers. Each one needs a kinematics/<name>.json model file in the
+// package, since an arm whose file is missing fails to configure.
+inline constexpr auto k_supported_models = std::to_array<std::string_view>({"gp12", "gp180-120", "gp35l", "gp8", "gp20hl"});
 
 // Determines the configured number of DOF from two config attributes (velocity and acceleration).
 // If both are scalars, returns k_default_dof. If one is an array, returns its size.

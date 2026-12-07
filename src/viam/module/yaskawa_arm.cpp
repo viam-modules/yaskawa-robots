@@ -286,17 +286,9 @@ Model YaskawaArm::model(std::string model_name) {
 }
 
 std::vector<std::shared_ptr<ModelRegistration>> YaskawaArm::create_model_registrations(boost::asio::io_context& io_context) {
-    const auto model_strings = {
-        "gp12",
-        "gp180-120",
-        "gp35l",
-        "gp8",
-        "gp20hl",
-    };
-
     const auto arm = API::get<Arm>();
     const auto registration_factory = [&](auto m) {
-        const auto model = YaskawaArm::model(m);
+        const auto model = YaskawaArm::model(std::string{m});
         return std::make_shared<ModelRegistration>(
             arm,
             model,
@@ -310,7 +302,7 @@ std::vector<std::shared_ptr<ModelRegistration>> YaskawaArm::create_model_registr
             [](auto const& config) { return validate_config_(config); });
     };
 
-    auto registrations = model_strings | boost::adaptors::transformed(registration_factory);
+    auto registrations = k_supported_models | boost::adaptors::transformed(registration_factory);
     return {std::make_move_iterator(begin(registrations)), std::make_move_iterator(end(registrations))};
 }
 

@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE KinematicModelTest
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <stdexcept>
@@ -245,23 +246,20 @@ BOOST_AUTO_TEST_CASE(test_served_model_keeps_the_other_properties_of_the_file) {
     BOOST_CHECK(served.properties()->max_linear_tcp_speed_mm_per_sec == std::optional<double>{250.0});
 }
 
-BOOST_AUTO_TEST_CASE(test_every_shipped_model_loads_and_narrows_at_the_default_dof) {
-    // a default config gives us k_default_dof limits, so every shipped model has to have that
-    // many joints or it is served without limits. this is the test that fails when a new model
-    // file arrives with a different joint count, or in a format the loader does not read.
+BOOST_AUTO_TEST_CASE(test_every_supported_model_ships_a_file_that_loads_and_narrows_at_the_default_dof) {
+    // an arm whose model file is missing or does not load fails to configure, so every model we
+    // register has to ship one. a default config gives us k_default_dof limits, so the file also
+    // has to have that many joints or it is served without limits. this is the test that fails
+    // when a model is registered without its file, or a file arrives with a different joint count
+    // or in a format the loader does not read.
     const auto limits = Eigen::VectorXd::Constant(k_default_dof, degrees_to_radians(90.0));
-
     const std::filesystem::path kinematics_dir{VIAM_YASKAWA_TEST_KINEMATICS_DIR};
-    std::vector<std::filesystem::path> shipped;
-    for (const auto& entry : std::filesystem::directory_iterator{kinematics_dir}) {
-        if (entry.path().extension() == ".json") {
-            shipped.push_back(entry.path());
-        }
-    }
-    BOOST_REQUIRE_MESSAGE(!shipped.empty(), "no shipped kinematics files found in " + kinematics_dir.string());
 
-    for (const auto& path : shipped) {
-        BOOST_TEST_CONTEXT(path.filename().string()) {
+    for (const auto name : k_supported_models) {
+        BOOST_TEST_CONTEXT(name) {
+            const auto path = kinematics_dir / (std::string{name} + ".json");
+            BOOST_REQUIRE_MESSAGE(std::filesystem::exists(path), "no model file at " + path.string());
+
             KinematicModel model;
             BOOST_REQUIRE_NO_THROW(model = KinematicModel::from_file(path));
             BOOST_REQUIRE_NO_THROW(narrow_to_configured_limits(model, limits, limits));
@@ -275,6 +273,19 @@ BOOST_AUTO_TEST_CASE(test_every_shipped_model_loads_and_narrows_at_the_default_d
                 BOOST_CHECK_CLOSE(revolute_spec(joint).max_acceleration_deg_per_sec2.value(), 90.0, 1e-9);
             }
         }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(test_every_shipped_model_file_belongs_to_a_supported_model) {
+    // a file nothing registers is never read, which usually means the model was left off the list.
+    const std::filesystem::path kinematics_dir{VIAM_YASKAWA_TEST_KINEMATICS_DIR};
+    for (const auto& entry : std::filesystem::directory_iterator{kinematics_dir}) {
+        if (entry.path().extension() != ".json") {
+            continue;
+        }
+        const auto name = entry.path().stem().string();
+        BOOST_CHECK_MESSAGE(std::ranges::find(k_supported_models, name) != k_supported_models.end(),
+                            entry.path().filename().string() + " is not a supported model");
     }
 }
 
