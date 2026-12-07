@@ -11,7 +11,6 @@
 #include <Eigen/Dense>
 #include <viam/lib/robot_socket.hpp>
 #include <viam/sdk/common/instance.hpp>
-#include <viam/sdk/common/kinematic_model_file.hpp>
 #include <viam/sdk/common/kinematics.hpp>
 
 #include "../utils.hpp"
@@ -50,14 +49,31 @@ viam::sdk::KinematicProperties operating_at(double freq_hz) {
     return result;
 }
 
+std::vector<KinematicJoint> two_joints() {
+    return {revolute("joint_1", "base_link", -170.0, 170.0), revolute("joint_2", "link_1", -105.0, 155.0)};
+}
+
+// The same joints with a speed and an acceleration limit on each of them, in degrees.
+std::vector<KinematicJoint> two_joints_with_speeds(double velocity, double acceleration) {
+    auto joints = two_joints();
+    for (auto& joint : joints) {
+        auto& spec = std::get<RevoluteJoint>(joint.spec);
+        spec.max_velocity_deg_per_sec = velocity;
+        spec.max_acceleration_deg_per_sec2 = acceleration;
+    }
+    return joints;
+}
+
 // A two joint model, trimmed to what the limits touch. Keeping it small and local means the
-// assertions below are about the limits and not about whichever shipped model we picked.
-KinematicModel two_joint_model() {
-    KinematicModel model;
-    model.name = "test_arm";
-    model.links = {link("base_link", "world"), link("link_1", "joint_1"), link("link_2", "joint_2")};
-    model.joints = {revolute("joint_1", "base_link", -170.0, 170.0), revolute("joint_2", "link_1", -105.0, 155.0)};
-    return model;
+// assertions below are about the limits and not about whichever shipped model we picked. The
+// model only hands out const joints, so a test that wants different ones passes them in here.
+KinematicModel two_joint_model(std::vector<KinematicJoint> joints = two_joints(),
+                               std::optional<viam::sdk::KinematicProperties> properties = std::nullopt) {
+    return KinematicModel{"test_arm",
+                          {link("base_link", "world"), link("link_1", "joint_1"), link("link_2", "joint_2")},
+                          std::move(joints),
+                          {},
+                          std::move(properties)};
 }
 
 Eigen::VectorXd vec(std::vector<double> values) {
@@ -88,11 +104,11 @@ BOOST_AUTO_TEST_CASE(test_limits_are_narrowed_in_degrees_per_joint) {
     auto model = two_joint_model();
     narrow_to_configured_limits(model, velocity, acceleration);
 
-    BOOST_REQUIRE_EQUAL(model.joints.size(), 2U);
-    BOOST_CHECK_CLOSE(revolute_spec(model.joints[0]).max_velocity_deg_per_sec.value(), 110.0, 1e-9);
-    BOOST_CHECK_CLOSE(revolute_spec(model.joints[0]).max_acceleration_deg_per_sec2.value(), 210.0, 1e-9);
-    BOOST_CHECK_CLOSE(revolute_spec(model.joints[1]).max_velocity_deg_per_sec.value(), 120.0, 1e-9);
-    BOOST_CHECK_CLOSE(revolute_spec(model.joints[1]).max_acceleration_deg_per_sec2.value(), 220.0, 1e-9);
+    BOOST_REQUIRE_EQUAL(model.joints().size(), 2U);
+    BOOST_CHECK_CLOSE(revolute_spec(model.joints()[0]).max_velocity_deg_per_sec.value(), 110.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(model.joints()[0]).max_acceleration_deg_per_sec2.value(), 210.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(model.joints()[1]).max_velocity_deg_per_sec.value(), 120.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(model.joints()[1]).max_acceleration_deg_per_sec2.value(), 220.0, 1e-9);
 }
 
 BOOST_AUTO_TEST_CASE(test_narrowing_leaves_the_rest_of_the_model_alone) {
@@ -101,14 +117,9 @@ BOOST_AUTO_TEST_CASE(test_narrowing_leaves_the_rest_of_the_model_alone) {
     narrow_to_configured_limits(model, limits, limits);
 
     // Position bounds, ids, parents, and axes have to survive, since the motion service still
-    // needs them and we only meant to set two fields. Clearing those two has to give the model
-    // we started with.
-    for (auto& joint : model.joints) {
-        auto& spec = std::get<RevoluteJoint>(joint.spec);
-        spec.max_velocity_deg_per_sec.reset();
-        spec.max_acceleration_deg_per_sec2.reset();
-    }
-    BOOST_CHECK(model == two_joint_model());
+    // needs them and we only meant to set two fields.
+    const auto one_radian_in_degrees = radians_to_degrees(1.0);
+    BOOST_CHECK(model == two_joint_model(two_joints_with_speeds(one_radian_in_degrees, one_radian_in_degrees)));
 }
 
 BOOST_AUTO_TEST_CASE(test_joint_count_mismatch_throws_and_leaves_the_model_alone) {
@@ -133,7 +144,7 @@ BOOST_AUTO_TEST_CASE(test_zero_limits_are_set_not_dropped) {
     auto model = two_joint_model();
     narrow_to_configured_limits(model, zeros, zeros);
 
-    for (const auto& joint : model.joints) {
+    for (const auto& joint : model.joints()) {
         BOOST_REQUIRE(revolute_spec(joint).max_velocity_deg_per_sec.has_value());
         BOOST_REQUIRE(revolute_spec(joint).max_acceleration_deg_per_sec2.has_value());
         BOOST_CHECK_EQUAL(*revolute_spec(joint).max_velocity_deg_per_sec, 0.0);
@@ -154,31 +165,30 @@ BOOST_AUTO_TEST_CASE(test_non_revolute_and_mimic_joints_are_refused) {
     const auto limits = vec({1.0, 1.0});
 
     // A prismatic joint holds mm/s, so the degrees we would write are the wrong unit for it.
-    auto prismatic = two_joint_model();
-    prismatic.joints[1].spec = viam::sdk::PrismaticJoint{};
+    auto prismatic_joints = two_joints();
+    prismatic_joints[1].spec = viam::sdk::PrismaticJoint{};
+    auto prismatic = two_joint_model(prismatic_joints);
     BOOST_CHECK_THROW(narrow_to_configured_limits(prismatic, limits, limits), std::invalid_argument);
 
-    // A mimic joint takes its limits from the joint it follows.
-    auto mimic = two_joint_model();
-    mimic.joints[1].mimic = viam::sdk::MimicJoint{"joint_1", 1.0, 0.0};
+    // A mimic joint takes its limits from the joint it follows, and the model refuses to hold one
+    // that carries limits of its own, so this one has none.
+    auto mimic_joints = two_joints();
+    mimic_joints[1].spec = RevoluteJoint{};
+    mimic_joints[1].mimic = viam::sdk::MimicJoint{"joint_1", 1.0, 0.0};
+    auto mimic = two_joint_model(mimic_joints);
     BOOST_CHECK_THROW(narrow_to_configured_limits(mimic, limits, limits), std::exception);
 }
 
 BOOST_AUTO_TEST_CASE(test_a_speed_in_the_file_can_be_lowered_but_not_raised) {
     // A limit already in the file is the model's own claim about the hardware, so a config may
     // ask for less than it and never for more. No shipped model carries one today.
-    auto with_speeds = two_joint_model();
-    for (auto& joint : with_speeds.joints) {
-        auto& spec = std::get<RevoluteJoint>(joint.spec);
-        spec.max_velocity_deg_per_sec = 90.0;
-        spec.max_acceleration_deg_per_sec2 = 45.0;
-    }
+    const auto with_speeds = two_joint_model(two_joints_with_speeds(90.0, 45.0));
 
     auto lowered = with_speeds;
     narrow_to_configured_limits(
         lowered, vec({degrees_to_radians(60.0), degrees_to_radians(60.0)}), vec({degrees_to_radians(30.0), degrees_to_radians(30.0)}));
-    BOOST_CHECK_CLOSE(revolute_spec(lowered.joints[0]).max_velocity_deg_per_sec.value(), 60.0, 1e-9);
-    BOOST_CHECK_CLOSE(revolute_spec(lowered.joints[0]).max_acceleration_deg_per_sec2.value(), 30.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(lowered.joints()[0]).max_velocity_deg_per_sec.value(), 60.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(lowered.joints()[0]).max_acceleration_deg_per_sec2.value(), 30.0, 1e-9);
 
     auto raised = with_speeds;
     BOOST_CHECK_THROW(
@@ -194,12 +204,12 @@ BOOST_AUTO_TEST_CASE(test_served_model_carries_limits_and_operating_frequency) {
 
     const auto served = kinematic_model_for_config(two_joint_model(), velocity, acceleration, 25.0);
 
-    BOOST_CHECK_CLOSE(revolute_spec(served.joints[1]).max_velocity_deg_per_sec.value(), 120.0, 1e-9);
-    BOOST_CHECK_CLOSE(revolute_spec(served.joints[1]).max_acceleration_deg_per_sec2.value(), 220.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(served.joints()[1]).max_velocity_deg_per_sec.value(), 120.0, 1e-9);
+    BOOST_CHECK_CLOSE(revolute_spec(served.joints()[1]).max_acceleration_deg_per_sec2.value(), 220.0, 1e-9);
 
-    BOOST_REQUIRE(served.properties.has_value());
-    BOOST_CHECK(served.properties->operating_freq_hz == std::optional<double>{25.0});
-    BOOST_CHECK(!served.properties->max_linear_tcp_speed_mm_per_sec.has_value());
+    BOOST_REQUIRE(served.properties().has_value());
+    BOOST_CHECK(served.properties()->operating_freq_hz == std::optional<double>{25.0});
+    BOOST_CHECK(!served.properties()->max_linear_tcp_speed_mm_per_sec.has_value());
 }
 
 BOOST_AUTO_TEST_CASE(test_served_model_tolerates_a_dof_mismatch) {
@@ -210,9 +220,20 @@ BOOST_AUTO_TEST_CASE(test_served_model_tolerates_a_dof_mismatch) {
     KinematicModel served;
     BOOST_REQUIRE_NO_THROW(served = kinematic_model_for_config(two_joint_model(), limits, limits, 3.0));
 
-    auto expected = two_joint_model();
-    expected.properties = operating_at(3.0);
-    BOOST_CHECK(served == expected);
+    BOOST_CHECK(served == two_joint_model(two_joints(), operating_at(3.0)));
+}
+
+BOOST_AUTO_TEST_CASE(test_served_model_keeps_the_other_properties_of_the_file) {
+    viam::sdk::KinematicProperties from_file;
+    from_file.operating_freq_hz = 100.0;
+    from_file.max_linear_tcp_speed_mm_per_sec = 250.0;
+
+    const auto limits = vec({1.0, 1.0});
+    const auto served = kinematic_model_for_config(two_joint_model(two_joints(), from_file), limits, limits, 3.0);
+
+    BOOST_REQUIRE(served.properties().has_value());
+    BOOST_CHECK(served.properties()->operating_freq_hz == std::optional<double>{3.0});
+    BOOST_CHECK(served.properties()->max_linear_tcp_speed_mm_per_sec == std::optional<double>{250.0});
 }
 
 BOOST_AUTO_TEST_CASE(test_every_shipped_model_loads_and_narrows_at_the_default_dof) {
@@ -233,11 +254,11 @@ BOOST_AUTO_TEST_CASE(test_every_shipped_model_loads_and_narrows_at_the_default_d
     for (const auto& path : shipped) {
         BOOST_TEST_CONTEXT(path.filename().string()) {
             KinematicModel model;
-            BOOST_REQUIRE_NO_THROW(model = viam::sdk::read_kinematic_model_file(path.string()));
+            BOOST_REQUIRE_NO_THROW(model = KinematicModel::from_file(path));
             BOOST_REQUIRE_NO_THROW(narrow_to_configured_limits(model, limits, limits));
 
-            BOOST_REQUIRE_EQUAL(model.joints.size(), static_cast<std::size_t>(k_default_dof));
-            for (const auto& joint : model.joints) {
+            BOOST_REQUIRE_EQUAL(model.joints().size(), static_cast<std::size_t>(k_default_dof));
+            for (const auto& joint : model.joints()) {
                 // every shipped joint is position bounded, and those bounds have to survive.
                 BOOST_CHECK(revolute_spec(joint).min_deg.has_value());
                 BOOST_CHECK(revolute_spec(joint).max_deg.has_value());

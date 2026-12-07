@@ -162,6 +162,7 @@ void narrow_to_configured_limits(viam::sdk::KinematicModel& model,
 
 // Returns the model we serve for a shipped model file, which is the file's model with the
 // configured limits on its joints and the trajectory sampling frequency as its operating frequency.
+// Any other property the file carries is kept.
 //
 // Limits that cannot be applied are logged and left off instead of thrown, since RDK builds the
 // machine's whole frame system from this model.

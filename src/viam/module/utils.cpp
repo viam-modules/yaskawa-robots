@@ -246,14 +246,14 @@ void narrow_to_configured_limits(viam::sdk::KinematicModel& model,
 
     // this also catches limits we never populated, since a default constructed Eigen vector is
     // empty and not a run of zeros, and zero would have been published as a real limit.
-    if (std::ssize(model.joints) != velocity_rad_per_sec.size()) {
+    if (std::ssize(model.joints()) != velocity_rad_per_sec.size()) {
         throw std::invalid_argument(std::format(
-            "kinematic model has {} joints but {} joint limits were configured", model.joints.size(), velocity_rad_per_sec.size()));
+            "kinematic model has {} joints but {} joint limits were configured", model.joints().size(), velocity_rad_per_sec.size()));
     }
 
     std::map<std::string, viam::sdk::JointLimits> limits;
     for (Eigen::Index i = 0; i < velocity_rad_per_sec.size(); ++i) {
-        const auto& joint = model.joints[static_cast<std::size_t>(i)];
+        const auto& joint = model.joints()[static_cast<std::size_t>(i)];
 
         // our limits are in radians, which only means something for a revolute joint. a prismatic
         // joint holds mm/s, so the degrees we convert to below would be read as millimeters.
@@ -267,12 +267,7 @@ void narrow_to_configured_limits(viam::sdk::KinematicModel& model,
         limit.max_acceleration = radians_to_degrees(acceleration_rad_per_sec2[i]);
     }
 
-    // two joints sharing an id would collapse into one map entry and leave a joint unnarrowed.
-    if (limits.size() != model.joints.size()) {
-        throw std::invalid_argument("kinematic model has joints that share an id");
-    }
-
-    viam::sdk::narrow_joint_limits(model, limits);
+    model.narrow_joint_limits(limits);
 }
 
 viam::sdk::KinematicModel kinematic_model_for_config(viam::sdk::KinematicModel model,
@@ -285,13 +280,13 @@ viam::sdk::KinematicModel kinematic_model_for_config(viam::sdk::KinematicModel m
     try {
         narrow_to_configured_limits(model, velocity_rad_per_sec, acceleration_rad_per_sec2);
     } catch (const std::exception& e) {
-        VIAM_SDK_LOG(warn) << "serving kinematic model `" << model.name << "` without velocity or acceleration limits: " << e.what();
+        VIAM_SDK_LOG(warn) << "serving kinematic model `" << model.name() << "` without velocity or acceleration limits: " << e.what();
     }
 
-    viam::sdk::KinematicProperties properties;
+    // the model has no setter for its properties, so we build it again around the new ones.
+    auto properties = model.properties().value_or(viam::sdk::KinematicProperties{});
     properties.operating_freq_hz = trajectory_sampling_freq_hz;
-    model.properties = properties;
-    return model;
+    return viam::sdk::KinematicModel{model.name(), model.links(), model.joints(), model.output_frames(), properties};
 }
 
 void apply_move_limit(Eigen::VectorXd& limits, const std::variant<double, std::vector<double>>& value) {

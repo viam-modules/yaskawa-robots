@@ -40,7 +40,6 @@
 #include <viam/lib/motoplus_flasher.hpp>
 #include <viam/lib/robot_socket.hpp>
 #include <viam/lib/scope_guard.hpp>
-#include <viam/sdk/common/kinematic_model_file.hpp>
 #include <viam/sdk/common/kinematics.hpp>
 #include <viam/sdk/common/pose.hpp>
 #include <viam/sdk/common/proto_value.hpp>
@@ -403,7 +402,7 @@ void YaskawaArm::configure_(const Dependencies&, const ResourceConfig& config) {
     // touches these members, so what we publish is what a move without an override will use.
     const auto model_file_path = resource_root_ / "kinematics" / (model_.model_name() + ".json");
     kinematic_model_ = kinematic_model_for_config(
-        viam::sdk::read_kinematic_model_file(model_file_path.string()), velocity_limits_, acceleration_limits_, trajectory_sampling_freq_);
+        viam::sdk::KinematicModel::from_file(model_file_path), velocity_limits_, acceleration_limits_, trajectory_sampling_freq_);
 
     auto waypoint_dedup_tolerance_deg = find_config_attribute<double>(config, "waypoint_deduplication_tolerance_deg");
     waypoint_dedup_tolerance_rad_ =
