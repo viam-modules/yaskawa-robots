@@ -12,6 +12,9 @@ This repo is a [module](https://docs.viam.com/registry/#modular-resources) that 
 
 ## Configuration and Usage
 
+> [!NOTE]
+> This module requires `viam-server` v1.15.0 or later. See [Kinematics](#kinematics) for why.
+
 This model can be used to control a yaskawa robots arm from a machine running a viam-server. We recommend that the machine running the viam-server is using a wired ethernet connection for the best performance of this module. The following attribute template can be used to configure this model:
 
 ```json

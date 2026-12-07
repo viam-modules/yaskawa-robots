@@ -89,6 +89,10 @@ class YaskawaArm final : public Arm, public std::enable_shared_from_this<Yaskawa
     /// model with the configured speed and acceleration limits on its joints.
     /// @param options Unused, since the shipped model files carry no meshes.
     /// @param extra Any additional arguments to the method.
+    ///
+    /// We do not override the deprecated get_kinematics on purpose. The model files are no longer
+    /// SVA, so there is no raw file to serve, and viam-server from v1.15.0 writes the SVA bytes
+    /// its own clients still read from this model. An older viam-server gets no kinematics from us.
     ::viam::sdk::KinematicModel get_kinematic_model(const ::viam::sdk::kinematics_options& options, const ProtoStruct& extra) override;
 
     /// @brief Stops the Arm.
