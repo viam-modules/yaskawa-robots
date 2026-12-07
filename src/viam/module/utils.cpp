@@ -283,10 +283,11 @@ viam::sdk::KinematicModel kinematic_model_for_config(viam::sdk::KinematicModel m
         VIAM_SDK_LOG(warn) << "serving kinematic model `" << model.name() << "` without velocity or acceleration limits: " << e.what();
     }
 
-    // the model has no setter for its properties, so we build it again around the new ones.
+    // the file may carry properties of its own, and we only mean to replace the frequency.
     auto properties = model.properties().value_or(viam::sdk::KinematicProperties{});
     properties.operating_freq_hz = trajectory_sampling_freq_hz;
-    return viam::sdk::KinematicModel{model.name(), model.links(), model.joints(), model.output_frames(), properties};
+    model.set_properties(properties);
+    return model;
 }
 
 void apply_move_limit(Eigen::VectorXd& limits, const std::variant<double, std::vector<double>>& value) {
