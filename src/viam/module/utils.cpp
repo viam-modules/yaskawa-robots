@@ -276,11 +276,15 @@ viam::sdk::KinematicModel kinematic_model_for_config(viam::sdk::KinematicModel m
                                                      double trajectory_sampling_freq_hz) {
     // validate_config_ accepts a configured DOF that disagrees with the model's joint count (a
     // scalar paired with an array of another length, for instance). that has always been served as
-    // the file without limits, so we keep doing that and warn.
-    try {
+    // the file without limits, so we keep doing that and warn. anything else narrowing refuses is
+    // left to throw.
+    const auto joint_count = std::ssize(model.joints());
+    if (velocity_rad_per_sec.size() != joint_count || acceleration_rad_per_sec2.size() != joint_count) {
+        VIAM_SDK_LOG(warn) << "serving kinematic model `" << model.name() << "` without velocity or acceleration limits: it has "
+                           << joint_count << " joints but " << velocity_rad_per_sec.size() << " velocity and "
+                           << acceleration_rad_per_sec2.size() << " acceleration limits were configured";
+    } else {
         narrow_to_configured_limits(model, velocity_rad_per_sec, acceleration_rad_per_sec2);
-    } catch (const std::exception& e) {
-        VIAM_SDK_LOG(warn) << "serving kinematic model `" << model.name() << "` without velocity or acceleration limits: " << e.what();
     }
 
     // the file may carry properties of its own, and we only mean to replace the frequency.

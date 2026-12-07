@@ -286,7 +286,12 @@ Use one of the above techniques to produce `module.tar.gz`. Then, follow the ins
 
 ## Kinematics
 
-Our kinematics representation of the arm can be found at `src/kinematics`. Right now we only support the `gp12` model.
+Our kinematics representation of each arm can be found at `src/kinematics`, one `<model>.json` per supported model (`gp8`, `gp12`, `gp20hl`, `gp35l` and `gp180-120`).
+
+These files are in the kinematic model file format, the JSON form of the `KinematicModel` message, and not the older SVA format. An SVA file left in their place will not load, and the arm will fail to configure. To carry a hand edited SVA file over, convert it with `viam kinematics convert --input-file <sva>.json --output-file <model>.json`.
+
+The module serves the model through `GetKinematics` as a typed `KinematicModel`, with the configured `speed_rad_per_sec` and `acceleration_rad_per_sec2` as each joint's velocity and acceleration limits and `trajectory_sampling_freq_hz` as the operating frequency. It no longer serves the raw SVA file, so it needs `viam-server` v1.15.0 or later.
+
 We would like to call out that `link_4_r` is modeled as a smaller geometry than necessary and might lead to collisions when there should be none. If a user runs into this please raise immediately and we will issue an appropriate fix.
 The motivation for shrinking the geometry is described next. Suppose a user has attached an end effector attachment. If it is long or wide enough and `joint_4_r` has a rotation of `-90` degrees this will result in a collision between the attachment and `link_4_r`.
 Below is an image to show exactly how undermodeled the geometry is at this point in time.

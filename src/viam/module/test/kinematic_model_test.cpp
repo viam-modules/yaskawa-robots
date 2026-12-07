@@ -97,7 +97,7 @@ BOOST_TEST_GLOBAL_FIXTURE(sdk_instance_fixture);
 BOOST_AUTO_TEST_SUITE(kinematic_model_tests)
 
 BOOST_AUTO_TEST_CASE(test_limits_are_narrowed_in_degrees_per_joint) {
-    // Distinct per joint, so transposing the two joints or broadcasting one value fails here.
+    // distinct per joint, so transposing the two joints or broadcasting one value fails here.
     const auto velocity = vec({degrees_to_radians(110.0), degrees_to_radians(120.0)});
     const auto acceleration = vec({degrees_to_radians(210.0), degrees_to_radians(220.0)});
 
@@ -116,14 +116,14 @@ BOOST_AUTO_TEST_CASE(test_narrowing_leaves_the_rest_of_the_model_alone) {
     auto model = two_joint_model();
     narrow_to_configured_limits(model, limits, limits);
 
-    // Position bounds, ids, parents, and axes have to survive, since the motion service still
+    // position bounds, ids, parents, and axes have to survive, since the motion service still
     // needs them and we only meant to set two fields.
     const auto one_radian_in_degrees = radians_to_degrees(1.0);
     BOOST_CHECK(model == two_joint_model(two_joints_with_speeds(one_radian_in_degrees, one_radian_in_degrees)));
 }
 
 BOOST_AUTO_TEST_CASE(test_joint_count_mismatch_throws_and_leaves_the_model_alone) {
-    // A config whose DOF disagrees with the model is not describing this arm, so we would rather
+    // a config whose DOF disagrees with the model is not describing this arm, so we would rather
     // narrow nothing than the joints we happen to have values for.
     for (const auto& limits : {vec({1.0}), vec({1.0, 1.0, 1.0}), Eigen::VectorXd{}}) {
         auto model = two_joint_model();
@@ -138,7 +138,7 @@ BOOST_AUTO_TEST_CASE(test_velocity_and_acceleration_lengths_must_agree) {
 }
 
 BOOST_AUTO_TEST_CASE(test_zero_limits_are_set_not_dropped) {
-    // Only an absent limit means unbounded. A zero limit is a real one saying the joint does not
+    // only an absent limit means unbounded. a zero limit is a real one saying the joint does not
     // move, so it has to come through as zero.
     const auto zeros = vec({0.0, 0.0});
     auto model = two_joint_model();
@@ -153,7 +153,7 @@ BOOST_AUTO_TEST_CASE(test_zero_limits_are_set_not_dropped) {
 }
 
 BOOST_AUTO_TEST_CASE(test_negative_limits_are_refused) {
-    // Config validation already rejects these, but a negative limit must not reach the model if
+    // config validation already rejects these, but a negative limit must not reach the model if
     // that ever stops being true.
     auto model = two_joint_model();
     BOOST_CHECK_THROW(narrow_to_configured_limits(model, vec({1.0, -1.0}), vec({1.0, 1.0})), std::exception);
@@ -164,13 +164,13 @@ BOOST_AUTO_TEST_CASE(test_negative_limits_are_refused) {
 BOOST_AUTO_TEST_CASE(test_non_revolute_and_mimic_joints_are_refused) {
     const auto limits = vec({1.0, 1.0});
 
-    // A prismatic joint holds mm/s, so the degrees we would write are the wrong unit for it.
+    // a prismatic joint holds mm/s, so the degrees we would write are the wrong unit for it.
     auto prismatic_joints = two_joints();
     prismatic_joints[1].spec = viam::sdk::PrismaticJoint{};
     auto prismatic = two_joint_model(prismatic_joints);
     BOOST_CHECK_THROW(narrow_to_configured_limits(prismatic, limits, limits), std::invalid_argument);
 
-    // A mimic joint takes its limits from the joint it follows, and the model refuses to hold one
+    // a mimic joint takes its limits from the joint it follows, and the model refuses to hold one
     // that carries limits of its own, so this one has none.
     auto mimic_joints = two_joints();
     mimic_joints[1].spec = RevoluteJoint{};
@@ -180,8 +180,8 @@ BOOST_AUTO_TEST_CASE(test_non_revolute_and_mimic_joints_are_refused) {
 }
 
 BOOST_AUTO_TEST_CASE(test_a_speed_in_the_file_can_be_lowered_but_not_raised) {
-    // A limit already in the file is the model's own claim about the hardware, so a config may
-    // ask for less than it and never for more. No shipped model carries one today.
+    // a limit already in the file is the model's own claim about the hardware, so a config may
+    // ask for less than it and never for more. no shipped model carries one today.
     const auto with_speeds = two_joint_model(two_joints_with_speeds(90.0, 45.0));
 
     auto lowered = with_speeds;
@@ -223,6 +223,15 @@ BOOST_AUTO_TEST_CASE(test_served_model_tolerates_a_dof_mismatch) {
     BOOST_CHECK(served == two_joint_model(two_joints(), operating_at(3.0)));
 }
 
+BOOST_AUTO_TEST_CASE(test_served_model_refuses_a_speed_above_the_one_in_the_file) {
+    // only the DOF mismatch is tolerated. if this were swallowed too we would serve the file's
+    // lower limit and still move at the configured one.
+    const auto fast = vec({degrees_to_radians(120.0), degrees_to_radians(120.0)});
+    const auto slow = vec({degrees_to_radians(30.0), degrees_to_radians(30.0)});
+
+    BOOST_CHECK_THROW(kinematic_model_for_config(two_joint_model(two_joints_with_speeds(90.0, 45.0)), fast, slow, 3.0), std::exception);
+}
+
 BOOST_AUTO_TEST_CASE(test_served_model_keeps_the_other_properties_of_the_file) {
     viam::sdk::KinematicProperties from_file;
     from_file.operating_freq_hz = 100.0;
@@ -237,8 +246,8 @@ BOOST_AUTO_TEST_CASE(test_served_model_keeps_the_other_properties_of_the_file) {
 }
 
 BOOST_AUTO_TEST_CASE(test_every_shipped_model_loads_and_narrows_at_the_default_dof) {
-    // A default config gives us k_default_dof limits, so every shipped model has to have that
-    // many joints or it is served without limits. This is the test that fails when a new model
+    // a default config gives us k_default_dof limits, so every shipped model has to have that
+    // many joints or it is served without limits. this is the test that fails when a new model
     // file arrives with a different joint count, or in a format the loader does not read.
     const auto limits = Eigen::VectorXd::Constant(k_default_dof, degrees_to_radians(90.0));
 

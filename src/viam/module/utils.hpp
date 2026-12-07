@@ -164,8 +164,12 @@ void narrow_to_configured_limits(viam::sdk::KinematicModel& model,
 // configured limits on its joints and the trajectory sampling frequency as its operating frequency.
 // Any other property the file carries is kept.
 //
-// Limits that cannot be applied are logged and left off instead of thrown, since RDK builds the
-// machine's whole frame system from this model.
+// A configured DOF that disagrees with the model's joint count is logged and the limits are left
+// off instead of thrown, since RDK builds the machine's whole frame system from this model.
+//
+// Throws whatever narrow_to_configured_limits throws for any other reason. A speed above one the
+// file carries is the case that matters, since serving the file's limit while we move at the
+// configured one would publish something we do not honor.
 viam::sdk::KinematicModel kinematic_model_for_config(viam::sdk::KinematicModel model,
                                                      const Eigen::VectorXd& velocity_rad_per_sec,
                                                      const Eigen::VectorXd& acceleration_rad_per_sec2,
