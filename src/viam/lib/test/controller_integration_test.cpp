@@ -5,8 +5,8 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <boost/asio.hpp>
 #include <array>
+#include <boost/asio.hpp>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -687,6 +687,56 @@ BOOST_FIXTURE_TEST_CASE(rejected_chunk_stops_the_arm, ControllerFixture, *boost:
     // way the arm must not still be running once the move has failed.
     BOOST_CHECK_NE(server.robot().groups[0].current_goal_state, GOAL_STATE_ACTIVE);
     BOOST_CHECK_EQUAL(server.robot().groups[0].in_motion, 0);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// ==================== Suite 5a: Robot Status Parsing ====================
+
+BOOST_AUTO_TEST_SUITE(robot_status_parsing)
+
+namespace {
+
+robot::Message robot_status_message(size_t code_slots, const std::vector<int32_t>& active_codes, int32_t size) {
+    std::vector<uint8_t> payload;
+    auto append = [&payload](const auto& value) {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(&value);
+        payload.insert(payload.end(), bytes, bytes + sizeof(value));
+    };
+    append(int64_t{1234});
+    append(int32_t{ROBOT_MODE_REMOTE});
+    append(uint8_t{0});  // e_stopped
+    append(uint8_t{1});  // drives_powered
+    append(uint8_t{0});  // motion_possible
+    append(uint8_t{0});  // in_motion
+    append(uint8_t{1});  // in_error
+    for (size_t i = 0; i < code_slots; ++i) {
+        append(i < active_codes.size() ? active_codes[i] : int32_t{0});
+    }
+    append(size);
+    return robot::Message(MSG_ROBOT_STATUS, std::move(payload));
+}
+
+}  // namespace
+
+BOOST_AUTO_TEST_CASE(parses_the_motoplus_firmware_layout) {
+    const robot::RobotStatusMessage status(robot_status_message(5, {4321, 380}, 2));
+    BOOST_CHECK_EQUAL(status.mode, ROBOT_MODE_REMOTE);
+    BOOST_CHECK(status.in_error);
+    BOOST_CHECK(status.error_codes == (std::vector<int>{4321, 380}));
+}
+
+BOOST_AUTO_TEST_CASE(parses_the_full_protocol_layout) {
+    const robot::RobotStatusMessage status(robot_status_message(MAX_ALARM_COUNT + 1, {4321}, 1));
+    BOOST_CHECK(status.error_codes == (std::vector<int>{4321}));
+}
+
+BOOST_AUTO_TEST_CASE(rejects_a_payload_matching_neither_layout) {
+    BOOST_CHECK_THROW(robot::RobotStatusMessage(robot_status_message(8, {}, 0)), std::runtime_error);
+}
+
+BOOST_AUTO_TEST_CASE(rejects_a_count_larger_than_the_code_slots) {
+    BOOST_CHECK_THROW(robot::RobotStatusMessage(robot_status_message(5, {}, 6)), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

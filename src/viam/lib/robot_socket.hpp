@@ -260,8 +260,8 @@ struct RobotStatusMessage {
     bool motion_possible{false};  // 1 byte - motion enabled
     uint8_t in_motion{0};         // 1 byte - bitfield: bit N = group N is moving
     bool in_error{false};         // 1 byte - error status
+    // Only the active alarm/error codes; the unused slots on the wire are dropped.
     std::vector<int> error_codes;
-    int size{0};  // 4 bytes - number of active error codes
 
     /// Returns true if the specified group is currently moving.
     bool is_group_moving(uint32_t group_index) const {

@@ -11,10 +11,8 @@
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/write.hpp>
-#include <boost/core/span.hpp>
 #include <boost/numeric/conversion/cast.hpp>
 #include <boost/range/adaptor/copied.hpp>
-#include <boost/range/adaptor/sliced.hpp>
 #include <boost/range/adaptor/transformed.hpp>
 #include <boost/range/algorithm/copy.hpp>
 #include <boost/range/algorithm/for_each.hpp>
@@ -22,6 +20,7 @@
 #include <boost/range/end.hpp>
 #include <boost/regex.hpp>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <exception>
@@ -276,6 +275,27 @@ RobotStatusMessage::RobotStatusMessage(const Message& msg) {
         throw std::runtime_error("incorrect status size");
     }
 
+    // MotoPlus defines its own MAX_ALARM_COUNT (4), which wins over protocol.h's `#ifndef` default
+    // of 16 in the firmware build. The firmware therefore sends 5 code slots, not the 17 this module
+    // compiles in, so both payload sizes are valid on the wire.
+    constexpr size_t k_motoplus_code_slots = 5;
+    constexpr size_t k_protocol_code_slots = MAX_ALARM_COUNT + 1;
+    constexpr auto payload_bytes = [](size_t code_slots) {
+        return offsetof(robot_status_payload_t, error_codes) + ((code_slots + 1) * sizeof(int32_t));
+    };
+    static_assert(payload_bytes(k_protocol_code_slots) == sizeof(robot_status_payload_t));
+    size_t code_slots = 0;
+    if (msg.payload.size() == payload_bytes(k_motoplus_code_slots)) {
+        code_slots = k_motoplus_code_slots;
+    } else if (msg.payload.size() == payload_bytes(k_protocol_code_slots)) {
+        code_slots = k_protocol_code_slots;
+    } else {
+        throw std::runtime_error(std::format("robot status payload is {} bytes, expected {} or {}",
+                                             msg.payload.size(),
+                                             payload_bytes(k_motoplus_code_slots),
+                                             payload_bytes(k_protocol_code_slots)));
+    }
+
     const uint8_t* data = msg.payload.data();
     std::memcpy(&ts, data, sizeof(ts));
     data += sizeof(ts);
@@ -303,11 +323,15 @@ RobotStatusMessage::RobotStatusMessage(const Message& msg) {
     in_error = (raw != 0);
     data += sizeof(raw);
 
-    error_codes.reserve(MAX_ALARM_COUNT + 1);
-    boost::span<const int> alarm{reinterpret_cast<const int*>(data), MAX_ALARM_COUNT + 1};
-    boost::copy(alarm | boost::adaptors::sliced(0, MAX_ALARM_COUNT + 1), std::back_inserter(error_codes));
-    data += sizeof(int) * (MAX_ALARM_COUNT + 1);
-    std::memcpy(&size, data, sizeof(size));
+    const uint8_t* codes = data;
+    data += sizeof(int32_t) * code_slots;
+    int32_t active_count = 0;
+    std::memcpy(&active_count, data, sizeof(active_count));
+    if (active_count < 0 || static_cast<size_t>(active_count) > code_slots) {
+        throw std::runtime_error(std::format("robot status reports {} active codes in {} slots", active_count, code_slots));
+    }
+    error_codes.resize(static_cast<size_t>(active_count));
+    std::memcpy(error_codes.data(), codes, sizeof(int32_t) * error_codes.size());
 }
 
 CheckGroupMessage::CheckGroupMessage(const Message& msg) {
@@ -1803,21 +1827,19 @@ void State::UpdateState(const RobotStatusMessage& msg) {
 
     // Logged here rather than in the FSM so the codes reach the log before auto-recovery's
     // reset_errors() clears them: the FSM only acts on status packets that have already passed
-    // through here. Only the first msg.size slots are active, the controller leaves older codes
-    // in the slots after that.
+    // through here.
     // Look up codes in the YRC1000 Alarm Codes manual (178644); 4000+ are minor alarms.
-    const auto active = msg.error_codes | std::views::take(std::max(msg.size, 0));
-    if (!std::ranges::equal(active, last_error_codes)) {
-        if (active.empty()) {
+    if (msg.error_codes != last_error_codes) {
+        if (msg.error_codes.empty()) {
             LOGGING(info) << "controller alarms cleared";
         } else {
             std::string codes;
-            for (const int code : active) {
+            for (const int code : msg.error_codes) {
                 codes += std::format(" {}", code);
             }
             LOGGING(warning) << "controller alarm/error codes active:" << codes << " (in_error=" << msg.in_error << ")";
         }
-        last_error_codes.assign(active.begin(), active.end());
+        last_error_codes = msg.error_codes;
     }
 }
 }  // namespace robot
