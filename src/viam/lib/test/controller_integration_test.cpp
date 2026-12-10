@@ -767,6 +767,65 @@ BOOST_AUTO_TEST_CASE(move_wakes_arm_from_in_error, *boost::unit_test::timeout(15
     }
 }
 
+// A failed wake-up must not poison later moves while the not-ready mask stays the same.
+// The first servo-on never powers the drives (on the real controller, a servo-on refused while
+// a safety condition is active), so the arm stays independent(servo_off, motion_blocked) and the
+// first move fails. The second move must wake the arm again rather than fail without trying.
+BOOST_AUTO_TEST_CASE(move_retries_wake_up_after_a_failed_one, *boost::unit_test::timeout(40)) {
+    auto ports = test::FakeServer::allocate_ports();
+    test::FakeServer server(ports);
+
+    boost::asio::io_context io_ctx;
+    auto io_thread = std::thread([&io_ctx]() {
+        auto guard = boost::asio::make_work_guard(io_ctx);
+        io_ctx.run();
+    });
+
+    server.robot().mode = ROBOT_MODE_REMOTE;
+    server.start_udp_status_pump(10);
+    auto controller = std::make_shared<robot::YaskawaController>(io_ctx, make_config(ports.tcp_port));
+    controller->connect().get();
+    test::wait_for_connected(controller);
+    test::wait_for_state(controller, "independent(servo_off, motion_blocked)");
+    BOOST_REQUIRE_EQUAL(controller->describe_state(), "independent(servo_off, motion_blocked)");
+
+    fault_rule_t stall_servo_on{};
+    stall_servo_on.fault = FAULT_UNRESPONSIVE;
+    stall_servo_on.trigger = TRIGGER_ON_MESSAGE_TYPE;
+    stall_servo_on.trigger_message_type = MSG_TURN_SERVO_POWER_ON;
+    stall_servo_on.one_shot = true;
+    server.inject_rule(stall_servo_on);
+
+    auto make_move = [] {
+        std::vector<trajectory_point_t> samples;
+        trajectory_point_t start{};
+        start.time_from_start = {0, 0};
+        samples.push_back(start);
+        trajectory_point_t end{};
+        for (int i = 0; i < k_dof; ++i) {
+            end.positions[i] = 0.1;
+        }
+        end.time_from_start = {1, 0};
+        samples.push_back(end);
+        return samples;
+    };
+
+    auto first = controller->enqueue_move_request(0, k_dof, make_move(), {}, 3.0);
+    BOOST_REQUIRE(first.wait_for(std::chrono::seconds(15)) == std::future_status::ready);
+    BOOST_CHECK_THROW(first.get(), std::exception);
+    BOOST_REQUIRE_EQUAL(controller->describe_state(), "independent(servo_off, motion_blocked)");
+
+    auto second = controller->enqueue_move_request(0, k_dof, make_move(), {}, 3.0);
+    BOOST_REQUIRE(second.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    BOOST_CHECK_NO_THROW(second.get());
+
+    controller->disconnect();
+    io_ctx.stop();
+    if (io_thread.joinable()) {
+        io_thread.join();
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 // ==================== Suite 6: Multi-Group Support ====================
