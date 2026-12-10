@@ -1168,7 +1168,15 @@ std::optional<YaskawaArm::TrajectoryResult> YaskawaArm::generate_trajectory_(con
                                    << ", duration: " << traj.duration().count() << "s, samples: " << acc.samples.size()
                                    << ", arc length: " << traj.path().length();
             },
-            [&](const auto& p, const segment_accumulator&, const totg::waypoint_accumulator& seg, const std::exception& e) {
+            [&](const auto& p, const segment_accumulator& acc, const totg::waypoint_accumulator& seg, const std::exception& e) {
+                std::stringstream message;
+                message << "trajectory generation with trajex failed with an exception"
+                        << ", waypoints: " << acc.total_waypoints << ", exception: " << e.what();
+                if (use_legacy_trajectory_planner_) {
+                    VIAM_SDK_LOG(warn) << message.str();
+                } else {
+                    VIAM_SDK_LOG(error) << message.str();
+                }
                 log_failure(p.serialize_for_replay(seg, e.what()));
             });
     }
