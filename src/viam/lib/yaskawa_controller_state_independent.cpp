@@ -137,8 +137,12 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     // updated mask may not arrive on the very next cycle). If the grace period elapses with any
     // auto-recoverable bit still set, fail the pending requests instead of retrying — callers
     // shouldn't hang on an arm that won't recover (e.g. servo refuses to stay on, motion mode
-    // can't be set). The wake-up state resets in upgrade_downgrade when `reasons_` changes.
-    constexpr int k_wakeup_grace_cycles = 10;  // ~1s at the 100ms FSM tick
+    // can't be set). The wake-up state resets after a failed wake-up, so the next move request
+    // tries again, and in upgrade_downgrade when `reasons_` changes.
+    //
+    // Leaving the YRC1000's energy-saving (eco) mode cycles servo power off and back on, and a
+    // large arm's drives can take over a second to report powered after that.
+    constexpr int k_wakeup_grace_cycles = 30;  // ~3s at the 100ms FSM tick
     if (!wakeup_attempted_) {
         // Set attempted BEFORE the calls so a throw partway through (e.g. a TCP error mid-
         // sequence) doesn't cause earlier successful calls to re-fire on the next tick. The
@@ -158,6 +162,7 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     } else if (wakeup_grace_cycles_remaining_ > 0) {
         --wakeup_grace_cycles_remaining_;
     } else {
+        wakeup_attempted_ = false;
         auto requests = std::exchange(state.move_requests_, {});
         for (auto& req : requests) {
             req.complete_error(
