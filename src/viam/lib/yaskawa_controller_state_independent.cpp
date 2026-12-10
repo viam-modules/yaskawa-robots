@@ -139,10 +139,7 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     // shouldn't hang on an arm that won't recover (e.g. servo refuses to stay on, motion mode
     // can't be set). The wake-up state resets after a failed wake-up, so the next move request
     // tries again, and in upgrade_downgrade when `reasons_` changes.
-    //
-    // Leaving the YRC1000's energy-saving (eco) mode cycles servo power off and back on, and a
-    // large arm's drives can take over a second to report powered after that.
-    constexpr int k_wakeup_grace_cycles = 30;  // ~3s at the 100ms FSM tick
+    constexpr int k_wakeup_grace_cycles = 10;  // ~1s at the 100ms FSM tick
     if (!wakeup_attempted_) {
         // Set attempted BEFORE the calls so a throw partway through (e.g. a TCP error mid-
         // sequence) doesn't cause earlier successful calls to re-fire on the next tick. The

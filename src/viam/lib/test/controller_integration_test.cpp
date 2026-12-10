@@ -768,9 +768,9 @@ BOOST_AUTO_TEST_CASE(move_wakes_arm_from_in_error, *boost::unit_test::timeout(15
 }
 
 // A failed wake-up must not poison later moves while the not-ready mask stays the same.
-// The first servo-on stalls and never powers the drives (as when the controller is slow to
-// leave eco mode), so the arm stays independent(servo_off, motion_blocked) and the first move
-// fails. The second move must wake the arm again rather than fail without trying.
+// The first servo-on never powers the drives (on the real controller, a servo-on refused while
+// a safety condition is active), so the arm stays independent(servo_off, motion_blocked) and the
+// first move fails. The second move must wake the arm again rather than fail without trying.
 BOOST_AUTO_TEST_CASE(move_retries_wake_up_after_a_failed_one, *boost::unit_test::timeout(40)) {
     auto ports = test::FakeServer::allocate_ports();
     test::FakeServer server(ports);
