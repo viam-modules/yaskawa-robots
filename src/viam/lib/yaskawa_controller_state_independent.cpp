@@ -134,40 +134,43 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     }
     // Fire each recovery call exactly once, then wait up to `k_wakeup_grace_cycles` FSM cycles
     // for the controller's status to reflect the cleared bits (propagation is over UDP, so the
-    // updated mask may not arrive on the very next cycle). If the grace period elapses with any
+    // updated mask may not arrive on the very next cycle). If a recovery call fails (e.g. the
+    // controller refuses servo power during a safety stop) or the grace period elapses with any
     // auto-recoverable bit still set, fail the pending requests instead of retrying — callers
-    // shouldn't hang on an arm that won't recover (e.g. servo refuses to stay on, motion mode
-    // can't be set). The wake-up state resets after a failed wake-up, so the next move request
-    // tries again, and in upgrade_downgrade when `reasons_` changes.
+    // shouldn't hang on an arm that won't recover. A failed wake-up leaves `wakeup_attempted_`
+    // false, so the next move request tries again; it also resets in upgrade_downgrade when
+    // `reasons_` changes.
     constexpr int k_wakeup_grace_cycles = 10;  // ~1s at the 100ms FSM tick
+    const auto fail_pending = [this, &state](std::string_view cause) {
+        const auto message =
+            std::format("wake-up failed: {}; arm is independent({})", cause, YaskawaController::state_::describe_not_ready_mask_(reasons_));
+        LOGGING(warning) << "[fsm] " << message;
+        for (auto& req : std::exchange(state.move_requests_, {})) {
+            req.complete_error(message);
+        }
+    };
     if (!wakeup_attempted_) {
-        // Set attempted BEFORE the calls so a throw partway through (e.g. a TCP error mid-
-        // sequence) doesn't cause earlier successful calls to re-fire on the next tick. The
-        // FSM run loop catches the exception; the next cycle then enters the grace-wait
-        // branch and either the bits clear or we fail the move cleanly.
+        try {
+            if (reasons_ & k_in_error) {
+                state.controller_->reset_errors();
+            }
+            if (reasons_ & k_servo_off) {
+                state.controller_->turn_servo_power_on();
+            }
+            if (reasons_ & k_motion_blocked) {
+                state.controller_->setMotionMode(1);
+            }
+        } catch (const std::exception& ex) {
+            fail_pending(ex.what());
+            return std::nullopt;
+        }
         wakeup_attempted_ = true;
         wakeup_grace_cycles_remaining_ = k_wakeup_grace_cycles;
-        if (reasons_ & k_in_error) {
-            state.controller_->reset_errors();
-        }
-        if (reasons_ & k_servo_off) {
-            state.controller_->turn_servo_power_on();
-        }
-        if (reasons_ & k_motion_blocked) {
-            state.controller_->setMotionMode(1);
-        }
     } else if (wakeup_grace_cycles_remaining_ > 0) {
         --wakeup_grace_cycles_remaining_;
     } else {
         wakeup_attempted_ = false;
-        auto requests = std::exchange(state.move_requests_, {});
-        for (auto& req : requests) {
-            req.complete_error(
-                std::format("wake-up failed: not-ready bits did not clear within grace period; "
-                            "arm is independent({})",
-                            YaskawaController::state_::describe_not_ready_mask_(reasons_)));
-        }
-        return std::nullopt;
+        fail_pending("not-ready bits did not clear within grace period");
     }
     return std::nullopt;
 }

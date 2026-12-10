@@ -826,6 +826,66 @@ BOOST_AUTO_TEST_CASE(move_retries_wake_up_after_a_failed_one, *boost::unit_test:
     }
 }
 
+// When the controller refuses servo power, the move must fail with the controller's reason
+// (e.g. a PFL safety stop), not a generic "bits did not clear", and the next move must try again.
+BOOST_AUTO_TEST_CASE(move_error_names_why_the_controller_refused_servo_power, *boost::unit_test::timeout(30)) {
+    auto ports = test::FakeServer::allocate_ports();
+    test::FakeServer server(ports);
+
+    boost::asio::io_context io_ctx;
+    auto io_thread = std::thread([&io_ctx]() {
+        auto guard = boost::asio::make_work_guard(io_ctx);
+        io_ctx.run();
+    });
+
+    server.robot().mode = ROBOT_MODE_REMOTE;
+    server.start_udp_status_pump(10);
+    auto controller = std::make_shared<robot::YaskawaController>(io_ctx, make_config(ports.tcp_port));
+    controller->connect().get();
+    test::wait_for_connected(controller);
+    test::wait_for_state(controller, "independent(servo_off, motion_blocked)");
+    BOOST_REQUIRE_EQUAL(controller->describe_state(), "independent(servo_off, motion_blocked)");
+
+    const std::string refusal = "servo power refused: A PFL event has occurred. Please return the robot to a safe state "
+                                "(mpSetServoPower 0x3450)";
+    server.refuse_next_servo_power_on(refusal);
+
+    auto make_move = [] {
+        std::vector<trajectory_point_t> samples;
+        trajectory_point_t start{};
+        start.time_from_start = {0, 0};
+        samples.push_back(start);
+        trajectory_point_t end{};
+        for (int i = 0; i < k_dof; ++i) {
+            end.positions[i] = 0.1;
+        }
+        end.time_from_start = {1, 0};
+        samples.push_back(end);
+        return samples;
+    };
+
+    auto first = controller->enqueue_move_request(0, k_dof, make_move(), {}, 3.0);
+    BOOST_REQUIRE(first.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    std::string error;
+    try {
+        first.get();
+    } catch (const std::exception& ex) {
+        error = ex.what();
+    }
+    BOOST_TEST_INFO("move error: " << error);
+    BOOST_CHECK(error.find(refusal) != std::string::npos);
+
+    auto second = controller->enqueue_move_request(0, k_dof, make_move(), {}, 3.0);
+    BOOST_REQUIRE(second.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    BOOST_CHECK_NO_THROW(second.get());
+
+    controller->disconnect();
+    io_ctx.stop();
+    if (io_thread.joinable()) {
+        io_thread.join();
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 // ==================== Suite 6: Multi-Group Support ====================
