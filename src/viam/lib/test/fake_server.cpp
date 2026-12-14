@@ -1,8 +1,11 @@
 #include "fake_server.hpp"
 
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "../robot_socket.hpp"
@@ -22,6 +25,24 @@ ServerPorts FakeServer::allocate_ports() {
 
 command_response_context_t* FakeServer::fault_injecting_handle_command(protocol_header_t* header, void* payload, void* user_data) {
     auto* data = static_cast<FaultCallbackData*>(user_data);
+
+    if (header->message_type == MSG_TURN_SERVO_POWER_ON) {
+        std::optional<std::string> refusal;
+        {
+            const std::lock_guard lock(data->servo_power_refusal_mutex);
+            refusal = std::exchange(data->servo_power_refusal, std::nullopt);
+        }
+        if (refusal) {
+            error_payload_t err{};
+            err.error_code = 4;  // VIAM_ERROR_SERVO_POWER in the firmware
+            std::snprintf(err.message, sizeof(err.message), "%s", refusal->c_str());
+            command_response_context_t* response = allocate_response_context(sizeof(err), MSG_ERROR);
+            if (response != nullptr) {
+                std::memcpy(response->payload, &err, sizeof(err));
+            }
+            return response;
+        }
+    }
 
     fault_type_t fault = fault_inject_check(data->fault_ctx, header);
     if (fault != FAULT_NONE) {
@@ -147,6 +168,11 @@ void FakeServer::reset_faults() {
 
 fault_inject_ctx_t& FakeServer::faults() {
     return fault_ctx_;
+}
+
+void FakeServer::refuse_next_servo_power_on(std::string message) {
+    const std::lock_guard lock(cb_data_.servo_power_refusal_mutex);
+    cb_data_.servo_power_refusal = std::move(message);
 }
 
 void FakeServer::start_udp_status_pump(uint32_t interval_ms) {

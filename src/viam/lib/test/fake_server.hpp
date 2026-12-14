@@ -4,7 +4,10 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -45,6 +48,8 @@ inline constexpr GroupConfig k_dual_arm[] = {{6, GROUP_TYPE_ROBOT}, {6, GROUP_TY
 struct FaultCallbackData {
     fault_inject_ctx_t* fault_ctx;
     mock_robot_t* robot;
+    std::mutex servo_power_refusal_mutex;
+    std::optional<std::string> servo_power_refusal;
 };
 
 class FakeServer {
@@ -73,6 +78,10 @@ class FakeServer {
     void inject_rule(const fault_rule_t& rule);
     void reset_faults();
     fault_inject_ctx_t& faults();
+
+    // Answers the next TURN_SERVO_POWER_ON with an error response carrying `message`, as the
+    // firmware does when the controller refuses servo power, and leaves the drives off.
+    void refuse_next_servo_power_on(std::string message);
 
     static ServerPorts allocate_ports();
 

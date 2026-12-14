@@ -1007,10 +1007,10 @@ class YaskawaController::state_ {
         // Tracks the move-request wake-up. Each auto-recoverable bit set in `reasons_` triggers
         // its corresponding recovery call (reset_errors / turn_servo_power_on / setMotionMode)
         // exactly once; we then wait up to `wakeup_grace_cycles_remaining_` FSM cycles for the
-        // controller's status to reflect the cleared bits over UDP. If the grace period elapses
-        // with any auto-recoverable bit still set, the pending moves are failed and
-        // `wakeup_attempted_` resets, so the next move request gets a fresh attempt. All three
-        // fields also reset whenever `reasons_` changes (see upgrade_downgrade).
+        // controller's status to reflect the cleared bits over UDP. If a recovery call fails, or
+        // the grace period elapses with any auto-recoverable bit still set, the pending moves are
+        // failed and `wakeup_attempted_` is left false, so the next move request gets a fresh
+        // attempt. All three fields also reset whenever `reasons_` changes (see upgrade_downgrade).
         bool wakeup_attempted_{false};
         int wakeup_grace_cycles_remaining_{0};
     };
