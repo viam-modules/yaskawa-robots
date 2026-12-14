@@ -723,12 +723,12 @@ BOOST_AUTO_TEST_CASE(parses_the_motoplus_firmware_layout) {
     const robot::RobotStatusMessage status(robot_status_message(5, {4321, 380}, 2));
     BOOST_CHECK_EQUAL(status.mode, ROBOT_MODE_REMOTE);
     BOOST_CHECK(status.in_error);
-    BOOST_CHECK(status.error_codes == (std::vector<int>{4321, 380}));
+    BOOST_CHECK(status.error_codes == (std::vector<int32_t>{4321, 380}));
 }
 
 BOOST_AUTO_TEST_CASE(parses_the_full_protocol_layout) {
     const robot::RobotStatusMessage status(robot_status_message(MAX_ALARM_COUNT + 1, {4321}, 1));
-    BOOST_CHECK(status.error_codes == (std::vector<int>{4321}));
+    BOOST_CHECK(status.error_codes == (std::vector<int32_t>{4321}));
 }
 
 BOOST_AUTO_TEST_CASE(rejects_a_payload_matching_neither_layout) {

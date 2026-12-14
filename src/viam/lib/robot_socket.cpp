@@ -1834,7 +1834,7 @@ void State::UpdateState(const RobotStatusMessage& msg) {
             LOGGING(info) << "controller alarms cleared";
         } else {
             std::string codes;
-            for (const int code : msg.error_codes) {
+            for (const int32_t code : msg.error_codes) {
                 codes += std::format(" {}", code);
             }
             LOGGING(warning) << "controller alarm/error codes active:" << codes << " (in_error=" << msg.in_error << ")";
