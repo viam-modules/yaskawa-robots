@@ -1158,10 +1158,11 @@ std::optional<YaskawaArm::TrajectoryResult> YaskawaArm::generate_trajectory_(con
                 ++acc.segment_count;
 
                 if (acc.total_duration > max_trajectory_duration_secs_) {
-                    throw std::runtime_error(std::format("total trajectory duration exceeds maximum allowed duration: {:.1f} s so far, "
-                                                         "max_trajectory_duration_secs is {} s",
-                                                         acc.total_duration,
-                                                         max_trajectory_duration_secs_));
+                    throw std::runtime_error(
+                        std::format("total trajectory duration exceeds maximum allowed duration: {:.1f} s so far, "
+                                    "max_trajectory_duration_secs is {} s",
+                                    acc.total_duration,
+                                    max_trajectory_duration_secs_));
                 }
 
                 auto sampler = totg::uniform_sampler::quantized_for_trajectory(traj, types::hertz{trajectory_sampling_freq_});
