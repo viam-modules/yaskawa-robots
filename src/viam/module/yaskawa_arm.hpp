@@ -37,6 +37,10 @@ class YaskawaArm final : public Arm, public std::enable_shared_from_this<Yaskawa
     /// acceleration limits, to absorb numerical drift from the client's planner.
     static constexpr double k_default_stream_limit_tolerance_ratio = 1.01;
 
+    /// @brief Default for `max_trajectory_duration_secs`: a move whose generated trajectory runs
+    /// longer is rejected before any of it executes.
+    static constexpr double k_default_max_trajectory_duration_secs = 600.0;
+
     /// @brief Returns the common ModelFamily for all implementations
     static const ModelFamily& model_family();
 
@@ -210,6 +214,7 @@ class YaskawaArm final : public Arm, public std::enable_shared_from_this<Yaskawa
     std::optional<double> collinearization_ratio_;
     double segmentation_threshold_rad_{0.005};
     double stream_limit_tolerance_ratio_{k_default_stream_limit_tolerance_ratio};
+    double max_trajectory_duration_secs_{k_default_max_trajectory_duration_secs};
     std::optional<double> threshold_;
     boost::asio::io_context& io_context_;
     std::filesystem::path resource_root_;

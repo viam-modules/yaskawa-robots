@@ -242,6 +242,16 @@ std::vector<std::string> validate_config_(const ResourceConfig& cfg) {
             std::format("attribute `collinearization_ratio` must be between 0.0 and 2.0, got {}", *collinearization));
     }
 
+    auto max_duration = find_config_attribute<double>(cfg, "max_trajectory_duration_secs");
+    constexpr double k_min_max_trajectory_duration_secs = 0.1;
+    constexpr double k_max_max_trajectory_duration_secs = 3600.0;
+    if (max_duration && (*max_duration < k_min_max_trajectory_duration_secs || *max_duration > k_max_max_trajectory_duration_secs)) {
+        throw std::invalid_argument(std::format("attribute `max_trajectory_duration_secs` should be between {} and {}, it is: {} seconds",
+                                                k_min_max_trajectory_duration_secs,
+                                                k_max_max_trajectory_duration_secs,
+                                                *max_duration));
+    }
+
     const auto enable_new_planner =
         find_config_attribute<bool>(cfg, "enable_new_trajectory_planner").value_or(YaskawaArm::k_default_enable_new_trajectory_planner);
     const auto enable_legacy_planner = find_config_attribute<bool>(cfg, "enable_legacy_trajectory_planner")
@@ -407,6 +417,8 @@ void YaskawaArm::configure_(const Dependencies&, const ResourceConfig& config) {
     segmentation_threshold_rad_ =
         find_config_attribute<double>(config, "segmentation_threshold_rad").value_or(k_default_segmentation_threshold);
     stream_limit_tolerance_ratio_ = parse_stream_limit_tolerance_ratio(config).value_or(k_default_stream_limit_tolerance_ratio);
+    max_trajectory_duration_secs_ =
+        find_config_attribute<double>(config, "max_trajectory_duration_secs").value_or(k_default_max_trajectory_duration_secs);
 
     // Optionally flash the controller firmware on startup. Version-gated (RSDK-14150) and run in the
     // background so it neither blocks configure_ nor races the FSM connect; see start_flash_on_start_.
@@ -1145,8 +1157,12 @@ std::optional<YaskawaArm::TrajectoryResult> YaskawaArm::generate_trajectory_(con
                 acc.total_generation_time += std::chrono::duration<double>(elapsed).count();
                 ++acc.segment_count;
 
-                if (acc.total_duration > 600) {
-                    throw std::runtime_error("total trajectory duration exceeds maximum allowed duration");
+                if (acc.total_duration > max_trajectory_duration_secs_) {
+                    throw std::runtime_error(
+                        std::format("total trajectory duration exceeds maximum allowed duration: {:.1f} s so far, "
+                                    "max_trajectory_duration_secs is {} s",
+                                    acc.total_duration,
+                                    max_trajectory_duration_secs_));
                 }
 
                 auto sampler = totg::uniform_sampler::quantized_for_trajectory(traj, types::hertz{trajectory_sampling_freq_});
@@ -1194,8 +1210,10 @@ std::optional<YaskawaArm::TrajectoryResult> YaskawaArm::generate_trajectory_(con
                 if (!std::isfinite(duration)) {
                     throw std::runtime_error("trajectory.getDuration() was not a finite number");
                 }
-                if (duration > 600) {
-                    throw std::runtime_error("trajectory.getDuration() exceeds 10 minutes");
+                if (duration > max_trajectory_duration_secs_) {
+                    throw std::runtime_error(std::format("trajectory.getDuration() {:.1f} s exceeds max_trajectory_duration_secs {} s",
+                                                         duration,
+                                                         max_trajectory_duration_secs_));
                 }
                 if (duration < k_default_min_timestep_sec) {
                     VIAM_SDK_LOG(debug) << "duration of move is too small, assuming arm is at goal";
