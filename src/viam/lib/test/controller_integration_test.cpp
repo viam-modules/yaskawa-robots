@@ -30,13 +30,12 @@
 
 constexpr int k_dof = 6;
 
-viam::sdk::ResourceConfig make_config(uint16_t tcp_port, bool enable_auto_error_recovery = true) {
+viam::sdk::ResourceConfig make_config(uint16_t tcp_port) {
     viam::sdk::ProtoStruct attrs;
     attrs["host"] = viam::sdk::ProtoValue(std::string("127.0.0.1"));
     attrs["speed_rad_per_sec"] = viam::sdk::ProtoValue(1.0);
     attrs["acceleration_rad_per_sec2"] = viam::sdk::ProtoValue(1.0);
     attrs["tcp_port"] = viam::sdk::ProtoValue(static_cast<double>(tcp_port));
-    attrs["enable_auto_error_recovery"] = viam::sdk::ProtoValue(enable_auto_error_recovery);
     return {"arm", "test-arm", "", std::move(attrs), "rdk:component:arm", viam::sdk::Model("test", "test", "test")};
 }
 
@@ -1092,44 +1091,6 @@ BOOST_FIXTURE_TEST_CASE(refused_error_resets_become_a_fault, ControllerFixture, 
 
     server.robot().in_error = false;
     BOOST_CHECK(wait_for_reasons(controller, {}).empty());
-}
-
-BOOST_FIXTURE_TEST_CASE(unresettable_error_is_a_fault_without_auto_recovery, ControllerFixture, *boost::unit_test::timeout(15)) {
-    std::exchange(controller, {})->disconnect();
-    controller = std::make_shared<robot::YaskawaController>(io_ctx, make_config(ports.tcp_port, false));
-    connect();
-    test::drive_mock_to_ready(controller);
-
-    server.reject_message(MSG_RESET_ERRORS);
-    server.robot().in_error = true;
-    test::wait_for_state(controller, "independent(in_error");
-    // Nothing has tried a reset yet, and a move would.
-    BOOST_CHECK(controller->not_ready_reasons().empty());
-
-    auto move = controller->enqueue_move_request(0, k_dof, make_samples(), {}, 3.0);
-    BOOST_REQUIRE(move.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    BOOST_CHECK_THROW(move.get(), std::runtime_error);
-    BOOST_CHECK(wait_for_reasons(controller, {"fault"}) == std::vector<std::string>{"fault"});
-    BOOST_CHECK_THROW(controller->enqueue_move_request(0, k_dof, make_samples(), {}, 3.0), std::runtime_error);
-
-    server.robot().in_error = false;
-    BOOST_CHECK(wait_for_reasons(controller, {}).empty());
-}
-
-BOOST_FIXTURE_TEST_CASE(move_after_a_failed_wake_up_tries_again, ControllerFixture, *boost::unit_test::timeout(20)) {
-    connect();
-    test::wait_for_state(controller, "independent(servo_off, motion_blocked)");
-
-    server.reject_message(MSG_TURN_SERVO_POWER_ON);
-    auto failed = controller->enqueue_move_request(0, k_dof, make_samples(), {}, 3.0);
-    BOOST_REQUIRE(failed.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    BOOST_CHECK_THROW(failed.get(), std::runtime_error);
-    BOOST_CHECK(controller->not_ready_reasons().empty());
-
-    server.accept_all_messages();
-    auto move = controller->enqueue_move_request(0, k_dof, make_samples(), {}, 3.0);
-    BOOST_REQUIRE(move.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
-    BOOST_CHECK_NO_THROW(move.get());
 }
 
 BOOST_AUTO_TEST_CASE(outdated_firmware_says_how_to_fix_it, *boost::unit_test::timeout(15)) {

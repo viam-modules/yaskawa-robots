@@ -175,10 +175,6 @@ void FakeServer::reject_message(uint8_t msg_type) {
     cb_data_.rejected_type.store(msg_type);
 }
 
-void FakeServer::accept_all_messages() {
-    cb_data_.rejected_type.store(-1);
-}
-
 fault_inject_ctx_t& FakeServer::faults() {
     return fault_ctx_;
 }

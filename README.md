@@ -174,7 +174,7 @@ The arm's status (the `GetStatus` API) reports whether the arm will accept a mov
 | `operator_control` | The pendant is in teach or play mode. Switch it to remote. |
 | `fault` | The controller has an alarm the module could not reset. Clear it on the pendant. The module logs the active alarm codes. |
 
-`disconnected` always appears alone. Servo power off, motion mode not set, and an alarm the module can reset are not reasons, because the module tries to clear them itself before the next move. That means a move can turn servo power on while `ready` is true. If a move fails to clear an alarm, `fault` is reported from then on.
+`disconnected` always appears alone. Servo power off, motion mode not set, and an alarm the module can reset are not reasons, because the module tries to clear them itself before the next move. That means a move can turn servo power on while `ready` is true. With `enable_auto_error_recovery` set to false, only a move tries to reset an alarm, so an alarm that will not reset never becomes a `fault`; each move fails with the reason instead.
 
 ## Firmware Flashing
 

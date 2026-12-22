@@ -156,21 +156,11 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
             req.complete_error(message);
         }
     };
-    // An error that outlasts a reset needs a person. upgrade_downgrade only finds that out when
-    // passive recovery is enabled.
-    const auto unresettable_error = [this] {
-        return event_not_ready_detected_{static_cast<not_ready_mask>((reasons_ & ~k_in_error) | k_major_alarm)};
-    };
     if (!wakeup_attempted_) {
-        if (reasons_ & k_in_error) {
-            try {
-                state.controller_->reset_errors();
-            } catch (const std::exception& ex) {
-                fail_pending(ex.what());
-                return unresettable_error();
-            }
-        }
         try {
+            if (reasons_ & k_in_error) {
+                state.controller_->reset_errors();
+            }
             if (reasons_ & k_servo_off) {
                 state.controller_->turn_servo_power_on();
             }
@@ -188,9 +178,6 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     } else {
         wakeup_attempted_ = false;
         fail_pending("not-ready bits did not clear within grace period");
-        if (reasons_ & k_in_error) {
-            return unresettable_error();
-        }
     }
     return std::nullopt;
 }
