@@ -111,7 +111,9 @@ std::optional<YaskawaController::state_::state_variant_> YaskawaController::stat
     state_&, event_connection_established_) {
     LOGGING(info) << "[fsm] connection established, entering independent state";
     const not_ready_mask all_bits = k_in_error | k_servo_off | k_motion_blocked | k_estop | k_not_remote;
-    return state_independent_{all_bits};
+    state_independent_ next{all_bits};
+    next.status_evaluated_ = false;
+    return next;
 }
 
 std::optional<YaskawaController::state_::state_variant_> YaskawaController::state_::state_disconnected_::handle_event(

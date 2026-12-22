@@ -28,6 +28,7 @@ std::string YaskawaController::state_::state_independent_::describe() const {
 
 std::optional<YaskawaController::state_::event_variant_> YaskawaController::state_::state_independent_::upgrade_downgrade(state_& state) {
     const auto status = state.controller_->get_robot_status();
+    status_evaluated_ = true;
 
     not_ready_mask mask = 0;
     if (status.e_stopped) {
@@ -78,8 +79,14 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     if (mask & k_in_error && state.controller_->enable_auto_error_recovery_) {
         constexpr int k_max_reset_attempts = 3;
         if (recovery_attempts_ < k_max_reset_attempts) {
-            state.controller_->reset_errors();
+            // A refused reset is still an attempt. Letting it throw would skip pending moves and the
+            // heartbeat.
             ++recovery_attempts_;
+            try {
+                state.controller_->reset_errors();
+            } catch (const std::exception& ex) {
+                LOGGING(warning) << "[fsm] error reset attempt " << recovery_attempts_ << " failed: " << ex.what();
+            }
         } else {
             return event_not_ready_detected_{static_cast<not_ready_mask>((mask & ~k_in_error) | k_major_alarm)};
         }

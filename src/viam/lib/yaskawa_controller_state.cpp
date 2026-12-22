@@ -84,8 +84,25 @@ void YaskawaController::state_::emit_event_(event_variant_&& event) {
 
     if (new_state) {
         current_state_ = std::move(*new_state);
-        is_disconnected_atomic_.store(std::holds_alternative<state_disconnected_>(current_state_), std::memory_order_release);
     }
+
+    const bool disconnected = std::holds_alternative<state_disconnected_>(current_state_);
+    is_disconnected_atomic_.store(disconnected, std::memory_order_release);
+
+    // Not only on transitions, since independent updates its mask in place.
+    publish_status_();
+}
+
+void YaskawaController::state_::publish_status_() {
+    std::optional<not_ready_mask> mask;
+    if (const auto* indep = std::get_if<state_independent_>(&current_state_)) {
+        if (indep->status_evaluated_) {
+            mask = indep->reasons_;
+        }
+    } else if (std::holds_alternative<state_ready_>(current_state_)) {
+        mask = not_ready_mask{0};
+    }
+    controller_->status_mask_.store(mask, std::memory_order_release);
 }
 
 template <typename Event>
@@ -132,6 +149,8 @@ void YaskawaController::state_::upgrade_downgrade_() {
     if (ev) {
         emit_event_(std::move(*ev));
     }
+    // The first status can match the placeholder mask, which emits no event.
+    publish_status_();
 }
 
 void YaskawaController::state_::handle_move_request_() {
@@ -169,6 +188,30 @@ bool YaskawaController::state_::is_disconnected() const {
     // wake-up steps) can ask "are we disconnected?" without re-entering mutex_, which the
     // worker thread holds for the whole cycle.
     return is_disconnected_atomic_.load(std::memory_order_acquire);
+}
+
+std::vector<YaskawaController::not_ready_reason> YaskawaController::state_::reasons_for_mask(uint8_t mask, robot_mode_t mode) {
+    // Only the bits a person must clear; a move's wake-up clears the others.
+    std::vector<not_ready_reason> reasons;
+    if (mask & k_estop) {
+        reasons.push_back({.reason = "estop", .message = "an emergency stop is engaged"});
+    }
+    if (mask & k_not_remote) {
+        // `mode` can be newer than the mask and already read remote, hence the general message.
+        std::string message = "the pendant is not in remote mode";
+        if (mode == ROBOT_MODE_TEACH) {
+            message = "the pendant is in teach mode";
+        } else if (mode == ROBOT_MODE_PLAY) {
+            message = "the pendant is in play mode";
+        }
+        reasons.push_back({.reason = "operator_control", .message = std::move(message)});
+    }
+    if (mask & k_major_alarm) {
+        reasons.push_back({.reason = "fault",
+                           .message = "the controller has an alarm the module could not reset "
+                                      "(the module logs the active alarm codes)"});
+    }
+    return reasons;
 }
 
 std::future<void> YaskawaController::state_::enqueue_move_request(uint32_t group_index,
@@ -241,6 +284,23 @@ bool YaskawaController::is_disconnected() const {
     // No FSM means we've never finished constructing, which is functionally equivalent to
     // "disconnected" from the caller's perspective — we can't reach the controller.
     return !fsm_ || fsm_->is_disconnected();
+}
+
+std::vector<YaskawaController::not_ready_reason> YaskawaController::not_ready_reasons() const {
+    const auto mask = status_mask_.load(std::memory_order_acquire);
+    if (!mask) {
+        if (controller_protocol_mismatch()) {
+            return {{.reason = "disconnected",
+                     .message = "controller firmware is out of date (protocol version mismatch); "
+                                "flash it with the flash_firmware command"}};
+        }
+        return {{.reason = "disconnected", .message = "not connected to the controller; reconnecting"}};
+    }
+    // The TCP heartbeat can keep succeeding after status packets stop.
+    if (std::chrono::steady_clock::now() - robot_state_->last_update.load(std::memory_order_acquire) > k_status_max_age) {
+        return {{.reason = "disconnected", .message = "the controller has stopped sending status updates"}};
+    }
+    return state_::reasons_for_mask(*mask, robot_state_->mode.load(std::memory_order_acquire));
 }
 
 std::future<void> YaskawaController::enqueue_move_request(uint32_t group_index,

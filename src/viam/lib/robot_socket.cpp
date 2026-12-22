@@ -739,28 +739,28 @@ awaitable<void> UdpRobotSocket::receive_messages(std::shared_ptr<Session> sessio
             const size_t bytes_received =
                 co_await session->socket_.async_receive_from(boost::asio::buffer(buffer), sender_endpoint, use_awaitable);
 
-            buffer.resize(bytes_received);
-            const Message message = parse_message(buffer);
+            // Caught per datagram, so a bad one does not end status updates for the whole connection.
+            try {
+                buffer.resize(bytes_received);
+                const Message message = parse_message(buffer);
 
-            if (message.header.message_type == MSG_ROBOT_POSITION_VELOCITY_TORQUE) {
-                uint8_t group_index = 0;
-                if (!message.payload.empty()) {
-                    group_index = message.payload[0];
-                }
-                if (group_index < MAX_GROUPS) {
-                    const std::lock_guard lock(session->status_mutex_);
-                    save_to_cache_(session->group_status_, group_index, message);
-                }
-            } else if (message.header.message_type == MSG_ROBOT_STATUS) {
-                {
+                if (message.header.message_type == MSG_ROBOT_POSITION_VELOCITY_TORQUE) {
+                    uint8_t group_index = 0;
+                    if (!message.payload.empty()) {
+                        group_index = message.payload[0];
+                    }
+                    if (group_index < MAX_GROUPS) {
+                        const std::lock_guard lock(session->status_mutex_);
+                        save_to_cache_(session->group_status_, group_index, message);
+                    }
+                } else if (message.header.message_type == MSG_ROBOT_STATUS) {
+                    // Before the cache, so the FSM's mask is never newer than robot_state_.
+                    session->robot_state_->UpdateState(RobotStatusMessage(message));
                     const std::lock_guard lock(session->status_mutex_);
                     save_to_single_cache_(session->robot_status_, message);
                 }
-                try {
-                    session->robot_state_->UpdateState(RobotStatusMessage(message));
-                } catch (const std::exception& e) {
-                    LOGGING(error) << "UDP receive_messages: UpdateState failed: " << e.what();
-                }
+            } catch (const std::exception& e) {
+                LOGGING(warning) << "UDP receive_messages: dropping invalid datagram: " << e.what();
             }
         }
     } catch (const boost::system::system_error& e) {
@@ -1122,6 +1122,8 @@ void YaskawaController::disconnect() {
         tcp->disconnect();
     }
     fsm_.reset();
+    // After the worker is joined, or its last event could overwrite this.
+    status_mask_.store(std::nullopt, std::memory_order_release);
     if (broadcast_listener_) {
         broadcast_listener_->stop();
     }
@@ -1816,6 +1818,7 @@ void State::UpdateState(const RobotStatusMessage& msg) {
     drive_powered.store(msg.drives_powered);
     in_motion.store(msg.in_motion);
     mode.store((robot_mode_t)msg.mode);
+    last_update.store(std::chrono::steady_clock::now(), std::memory_order_release);
 
     if (prev_e_stopped != msg.e_stopped || prev_in_error != msg.in_error || prev_drive_powered != msg.drives_powered ||
         prev_in_motion != msg.in_motion || prev_mode != msg.mode) {

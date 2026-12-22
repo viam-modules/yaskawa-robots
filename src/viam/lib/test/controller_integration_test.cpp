@@ -1,12 +1,15 @@
 #define BOOST_TEST_MODULE ControllerIntegrationTest
-#include <boost/test/unit_test.hpp>
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <array>
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnull-dereference"
 #include <boost/asio.hpp>
+#include <boost/test/unit_test.hpp>
+#pragma GCC diagnostic pop
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -930,6 +933,225 @@ BOOST_AUTO_TEST_CASE(move_error_names_why_the_controller_refused_servo_power, *b
     BOOST_CHECK_NO_THROW(second.get());
 
     controller->disconnect();
+    io_ctx.stop();
+    if (io_thread.joinable()) {
+        io_thread.join();
+    }
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// ==================== Suite 5b: Not-Ready Reasons ====================
+
+BOOST_AUTO_TEST_SUITE(not_ready_reasons)
+
+namespace {
+
+std::vector<std::string> reason_codes(const std::vector<robot::YaskawaController::not_ready_reason>& reasons) {
+    std::vector<std::string> codes;
+    for (const auto& r : reasons) {
+        codes.push_back(r.reason);
+    }
+    return codes;
+}
+
+std::vector<std::string> wait_for_reasons(const std::shared_ptr<robot::YaskawaController>& controller,
+                                          const std::vector<std::string>& expected,
+                                          std::chrono::milliseconds timeout = std::chrono::seconds(3)) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    auto codes = reason_codes(controller->not_ready_reasons());
+    while (codes != expected && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        codes = reason_codes(controller->not_ready_reasons());
+    }
+    return codes;
+}
+
+}  // namespace
+
+BOOST_FIXTURE_TEST_CASE(conditions_the_module_clears_are_not_reasons, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::wait_for_state(controller, "independent(servo_off, motion_blocked)");
+    BOOST_REQUIRE_EQUAL(controller->describe_state(), "independent(servo_off, motion_blocked)");
+    BOOST_CHECK(controller->not_ready_reasons().empty());
+
+    test::drive_mock_to_ready(controller);
+    BOOST_CHECK(controller->not_ready_reasons().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(estop_is_a_reason, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+
+    server.robot().e_stopped = true;
+    BOOST_CHECK(wait_for_reasons(controller, {"estop"}) == std::vector<std::string>{"estop"});
+
+    server.robot().e_stopped = false;
+    BOOST_CHECK(wait_for_reasons(controller, {}).empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(pendant_out_of_remote_is_operator_control, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+
+    for (const auto& [mode, mode_name] : {std::pair{ROBOT_MODE_TEACH, "teach"}, std::pair{ROBOT_MODE_PLAY, "play"}}) {
+        BOOST_TEST_CONTEXT("mode " << mode_name) {
+            server.robot().mode = mode;
+            BOOST_CHECK(wait_for_reasons(controller, {"operator_control"}) == std::vector<std::string>{"operator_control"});
+            const auto reasons = controller->not_ready_reasons();
+            BOOST_REQUIRE_EQUAL(reasons.size(), 1U);
+            BOOST_CHECK_EQUAL(reasons[0].message, std::string("the pendant is in ") + mode_name + " mode");
+            server.robot().mode = ROBOT_MODE_REMOTE;
+            BOOST_CHECK(wait_for_reasons(controller, {}).empty());
+        }
+    }
+}
+
+BOOST_FIXTURE_TEST_CASE(estop_and_operator_control_together, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+
+    server.robot().e_stopped = true;
+    server.robot().mode = ROBOT_MODE_TEACH;
+    const std::vector<std::string> expected{"estop", "operator_control"};
+    BOOST_CHECK(wait_for_reasons(controller, expected) == expected);
+}
+
+// A flash also goes through disconnect() and connect().
+BOOST_FIXTURE_TEST_CASE(disconnected_replaces_every_other_reason, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+    server.robot().e_stopped = true;
+    BOOST_REQUIRE(wait_for_reasons(controller, {"estop"}) == std::vector<std::string>{"estop"});
+
+    controller->disconnect();
+    BOOST_CHECK(reason_codes(controller->not_ready_reasons()) == std::vector<std::string>{"disconnected"});
+
+    controller->connect().get();
+    BOOST_CHECK(wait_for_reasons(controller, {"estop"}) == std::vector<std::string>{"estop"});
+}
+
+// TCP heartbeats keep succeeding here, so only the age of the last packet gives it away.
+BOOST_FIXTURE_TEST_CASE(stopped_status_updates_are_disconnected, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+
+    server.stop_udp_status_pump();
+    BOOST_CHECK(wait_for_reasons(controller, {"disconnected"}, std::chrono::seconds(5)) == std::vector<std::string>{"disconnected"});
+    BOOST_CHECK_EQUAL(controller->describe_state(), "ready");
+
+    server.start_udp_status_pump(10);
+    BOOST_CHECK(wait_for_reasons(controller, {}).empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(invalid_datagrams_do_not_stop_status_updates, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+
+    protocol_header_t header{};
+    header.magic_number = PROTOCOL_MAGIC_NUMBER;
+    header.version = PROTOCOL_VERSION;
+    header.message_type = MSG_ROBOT_STATUS;
+    header.payload_length = 0;
+
+    boost::asio::ip::udp::socket sender(io_ctx, boost::asio::ip::udp::v4());
+    const boost::asio::ip::udp::endpoint module(boost::asio::ip::address_v4::loopback(), server.ctx()->client.registered_udp_port);
+    sender.send_to(boost::asio::buffer("junk", 4), module);
+    sender.send_to(boost::asio::buffer(&header, sizeof(header)), module);
+
+    // An e-stop only shows up if packets after the invalid ones are still being read.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    server.robot().e_stopped = true;
+    BOOST_CHECK(wait_for_reasons(controller, {"estop"}) == std::vector<std::string>{"estop"});
+}
+
+BOOST_FIXTURE_TEST_CASE(connecting_reports_no_false_reasons, ControllerFixture, *boost::unit_test::timeout(15)) {
+    server.robot().mode = ROBOT_MODE_REMOTE;
+    server.start_udp_status_pump(10);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto codes = reason_codes(controller->not_ready_reasons());
+    while (!codes.empty() && std::chrono::steady_clock::now() < deadline) {
+        BOOST_REQUIRE(codes == std::vector<std::string>{"disconnected"});
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        codes = reason_codes(controller->not_ready_reasons());
+    }
+    BOOST_CHECK(codes.empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(refused_error_resets_become_a_fault, ControllerFixture, *boost::unit_test::timeout(15)) {
+    connect();
+    test::drive_mock_to_ready(controller);
+
+    server.reject_message(MSG_RESET_ERRORS);
+    server.robot().in_error = true;
+    BOOST_CHECK(wait_for_reasons(controller, {"fault"}) == std::vector<std::string>{"fault"});
+
+    server.robot().in_error = false;
+    BOOST_CHECK(wait_for_reasons(controller, {}).empty());
+}
+
+BOOST_AUTO_TEST_CASE(outdated_firmware_says_how_to_fix_it, *boost::unit_test::timeout(15)) {
+    using boost::asio::ip::tcp;
+    const auto ports = test::FakeServer::allocate_ports();
+
+    boost::asio::io_context server_ctx;
+    tcp::acceptor acceptor(server_ctx, tcp::endpoint(boost::asio::ip::address_v4::loopback(), ports.tcp_port));
+    tcp::socket peer(server_ctx);
+    std::thread server_thread([&]() {
+        try {
+            acceptor.accept(peer);
+            protocol_header_t header{};
+            boost::asio::read(peer, boost::asio::buffer(&header, sizeof(header)));
+            header.version = PROTOCOL_VERSION + 1;
+            header.payload_length = 0;
+            boost::asio::write(peer, boost::asio::buffer(&header, sizeof(header)));
+        } catch (const std::exception& e) {
+            LOGGING(error) << "outdated firmware server: " << e.what();
+        }
+    });
+
+    boost::asio::io_context io_ctx;
+    auto io_thread = std::thread([&io_ctx]() {
+        auto guard = boost::asio::make_work_guard(io_ctx);
+        io_ctx.run();
+    });
+
+    auto ctrl = std::make_shared<robot::YaskawaController>(io_ctx, make_config(ports.tcp_port));
+    server_thread.join();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!ctrl->controller_protocol_mismatch() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const auto reasons = ctrl->not_ready_reasons();
+    BOOST_REQUIRE_EQUAL(reasons.size(), 1U);
+    BOOST_CHECK_EQUAL(reasons[0].reason, "disconnected");
+    BOOST_CHECK_EQUAL(reasons[0].message,
+                      "controller firmware is out of date (protocol version mismatch); flash it with the flash_firmware command");
+
+    ctrl->disconnect();
+    io_ctx.stop();
+    if (io_thread.joinable()) {
+        io_thread.join();
+    }
+}
+
+BOOST_AUTO_TEST_CASE(unreachable_controller_is_disconnected, *boost::unit_test::timeout(15)) {
+    auto ports = test::FakeServer::allocate_ports();
+
+    boost::asio::io_context io_ctx;
+    auto io_thread = std::thread([&io_ctx]() {
+        auto guard = boost::asio::make_work_guard(io_ctx);
+        io_ctx.run();
+    });
+
+    auto ctrl = std::make_shared<robot::YaskawaController>(io_ctx, make_config(ports.tcp_port));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    BOOST_CHECK(reason_codes(ctrl->not_ready_reasons()) == std::vector<std::string>{"disconnected"});
+
+    ctrl->disconnect();
+    BOOST_CHECK(reason_codes(ctrl->not_ready_reasons()) == std::vector<std::string>{"disconnected"});
+
     io_ctx.stop();
     if (io_thread.joinable()) {
         io_thread.join();

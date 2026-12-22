@@ -304,6 +304,7 @@ struct State {
     std::atomic<bool> drive_powered;
     std::atomic<bool> in_error;
     std::atomic<robot_mode_t> mode;  // robot_mode_t (0=unknown, 1=teach, 2=play, 3=remote)
+    std::atomic<std::chrono::steady_clock::time_point> last_update{std::chrono::steady_clock::time_point{}};
     // Written and read only by UpdateState, which runs solely on the UDP receive coroutine.
     std::vector<int32_t> last_error_codes;
     explicit State();
@@ -708,6 +709,17 @@ class YaskawaController : public std::enable_shared_from_this<YaskawaController>
     bool try_begin_flash();
     void end_flash();
 
+    /// Clients branch on `reason`; `message` is for people and its wording may change.
+    struct not_ready_reason {
+        std::string reason;
+        std::string message;
+    };
+
+    /// Why a move would be rejected, or empty when one would be accepted. Conditions a move clears
+    /// itself (servo power, motion mode, a resettable error) are not reasons. Stale status is, though
+    /// a move is still accepted then. Takes no locks, so it is safe during a flash.
+    std::vector<not_ready_reason> not_ready_reasons() const;
+
    private:
     class state_;
     friend class state_;
@@ -794,6 +806,12 @@ class YaskawaController : public std::enable_shared_from_this<YaskawaController>
     // Held while someone is flashing this controller; see try_begin_flash.
     std::atomic<bool> flash_in_flight_{false};
 
+    // The FSM's not-ready mask (0 when ready), or empty until a connection's first status is
+    // evaluated. Kept here because a flash destroys and rebuilds fsm_ while status is being read.
+    std::atomic<std::optional<uint8_t>> status_mask_{std::nullopt};
+
+    static constexpr std::chrono::seconds k_status_max_age{2};
+
     static bool is_status_command(message_type_t type);
     Message create_status_response_from_cache(message_type_t requested_type) const;
     GoalAcceptedMessage send_goal_(uint32_t group_index,
@@ -840,6 +858,9 @@ class YaskawaController::state_ {
     std::string describe() const;
     bool is_any_moving() const;
     bool is_disconnected() const;
+
+    /// `mode` only affects the wording of the operator_control message.
+    static std::vector<not_ready_reason> reasons_for_mask(uint8_t mask, robot_mode_t mode);
 
     std::future<void> enqueue_move_request(uint32_t group_index,
                                            uint32_t axes_controlled,
@@ -1003,6 +1024,8 @@ class YaskawaController::state_ {
         using state_event_handler_base_<state_independent_>::handle_event;
 
         not_ready_mask reasons_;
+        // False while `reasons_` is the placeholder a new connection starts with.
+        bool status_evaluated_{true};
         int recovery_attempts_{0};
         // Tracks the move-request wake-up. Each auto-recoverable bit set in `reasons_` triggers
         // its corresponding recovery call (reset_errors / turn_servo_power_on / setMotionMode)
@@ -1064,6 +1087,8 @@ class YaskawaController::state_ {
 
     template <typename Event>
     void emit_event_(Event&& event);
+
+    void publish_status_();
 
     std::chrono::milliseconds get_timeout_() const;
     static std::string describe_state_(const state_variant_& sv);

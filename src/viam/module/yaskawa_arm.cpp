@@ -1059,7 +1059,23 @@ ProtoStruct YaskawaArm::flash_firmware_(bool force) {
 }
 
 ProtoStruct YaskawaArm::get_status() {
-    return ProtoStruct{};
+    // No config_mutex_: a flash holds it for minutes, and robot_ is fixed for this arm's lifetime.
+    using viam::sdk::ProtoValue;
+    const auto reasons = robot_->not_ready_reasons();
+
+    std::vector<ProtoValue> entries;
+    entries.reserve(reasons.size());
+    for (const auto& r : reasons) {
+        ProtoStruct entry;
+        entry.emplace("reason", r.reason);
+        entry.emplace("message", r.message);
+        entries.emplace_back(std::move(entry));
+    }
+
+    ProtoStruct status;
+    status.emplace("ready", reasons.empty());
+    status.emplace("not_ready_reasons", std::move(entries));
+    return status;
 }
 
 std::string YaskawaArm::request_telemetry_output_path_() const {
