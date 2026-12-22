@@ -53,6 +53,11 @@ command_response_context_t* FakeServer::fault_injecting_handle_command(protocol_
         return nullptr;
     }
 
+    if (data->rejected_type.load() == header->message_type) {
+        const int err = -1;
+        return MSG_ERR_RESPONSE(err);
+    }
+
     return mock_robot_handle_command(header, payload, data->robot);
 }
 
@@ -164,6 +169,14 @@ void FakeServer::inject_rule(const fault_rule_t& rule) {
 
 void FakeServer::reset_faults() {
     fault_inject_reset(&fault_ctx_);
+}
+
+void FakeServer::reject_message(uint8_t msg_type) {
+    cb_data_.rejected_type.store(msg_type);
+}
+
+void FakeServer::accept_all_messages() {
+    cb_data_.rejected_type.store(-1);
 }
 
 fault_inject_ctx_t& FakeServer::faults() {

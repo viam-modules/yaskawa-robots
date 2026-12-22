@@ -145,6 +145,37 @@ First ensure that your machine is displaying as **Live** on the Viam App. Then y
 For more information, see [Control Machines](https://docs.viam.com/fleet/control/).
 - More advanced control of the arm can be achieved by using one of [Viam's client SDK libraries](https://docs.viam.com/components/arm/#control-your-arm-with-viams-client-sdk-libraries)
 
+### Status
+
+The arm's status (the `GetStatus` API) reports whether the arm will accept a move and, if not, why:
+
+```json
+{
+  "ready": false,
+  "not_ready_reasons": [
+    {
+      "reason": "estop",
+      "message": "an emergency stop is engaged"
+    },
+    {
+      "reason": "operator_control",
+      "message": "the pendant is in teach mode"
+    }
+  ]
+}
+```
+
+`ready` is true when `not_ready_reasons` is empty.
+
+| Reason | Meaning |
+|---|---|
+| `disconnected` | The module has no connection to the controller and is trying to reconnect. The arm's condition is unknown. This includes the whole of a firmware flash, while the controller reboots. It is also reported when the connection is up but the controller has stopped sending status updates; the module does not reject moves in that case, so check `ready` first. |
+| `estop` | An emergency stop is engaged. Release it. |
+| `operator_control` | The pendant is in teach or play mode. Switch it to remote. |
+| `fault` | The controller has an alarm the module could not reset. Clear it on the pendant. The module logs the active alarm codes. |
+
+`disconnected` always appears alone. Servo power off, motion mode not set, and an alarm the module can reset are not reasons, because the module tries to clear them itself before the next move. That means a move can turn servo power on while `ready` is true. If a move fails to clear an alarm, `fault` is reported from then on.
+
 ## Firmware Flashing
 
 This module can flash the MotoPlus controller firmware (the `.out` application) over the network, replacing the Windows-only `OnlineDownload.exe`.

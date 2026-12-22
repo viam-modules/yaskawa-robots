@@ -50,6 +50,8 @@ struct FaultCallbackData {
     mock_robot_t* robot;
     std::mutex servo_power_refusal_mutex;
     std::optional<std::string> servo_power_refusal;
+    // Message type to answer with an error instead of handling; negative for none.
+    std::atomic<int> rejected_type{-1};
 };
 
 class FakeServer {
@@ -77,6 +79,11 @@ class FakeServer {
     void inject_close_connection();
     void inject_rule(const fault_rule_t& rule);
     void reset_faults();
+
+    // Answer every message of this type with an error, the way a controller refuses a command,
+    // until accept_all_messages. Unlike fault rules, safe to change while the server is running.
+    void reject_message(uint8_t msg_type);
+    void accept_all_messages();
     fault_inject_ctx_t& faults();
 
     // Answers the next TURN_SERVO_POWER_ON with an error response carrying `message`, as the

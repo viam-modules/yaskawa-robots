@@ -28,6 +28,7 @@ std::string YaskawaController::state_::state_independent_::describe() const {
 
 std::optional<YaskawaController::state_::event_variant_> YaskawaController::state_::state_independent_::upgrade_downgrade(state_& state) {
     const auto status = state.controller_->get_robot_status();
+    status_evaluated_ = true;
 
     not_ready_mask mask = 0;
     if (status.e_stopped) {
@@ -78,8 +79,14 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     if (mask & k_in_error && state.controller_->enable_auto_error_recovery_) {
         constexpr int k_max_reset_attempts = 3;
         if (recovery_attempts_ < k_max_reset_attempts) {
-            state.controller_->reset_errors();
+            // A reset the controller refuses is still an attempt. Letting it throw would also skip
+            // the rest of the cycle, and with it the heartbeat that notices a dead connection.
             ++recovery_attempts_;
+            try {
+                state.controller_->reset_errors();
+            } catch (const std::exception& ex) {
+                LOGGING(warning) << "[fsm] error reset attempt " << recovery_attempts_ << " failed: " << ex.what();
+            }
         } else {
             return event_not_ready_detected_{static_cast<not_ready_mask>((mask & ~k_in_error) | k_major_alarm)};
         }
@@ -149,11 +156,21 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
             req.complete_error(message);
         }
     };
+    // An error that outlasts a reset needs a person. upgrade_downgrade only finds that out when
+    // passive recovery is enabled.
+    const auto unresettable_error = [this] {
+        return event_not_ready_detected_{static_cast<not_ready_mask>((reasons_ & ~k_in_error) | k_major_alarm)};
+    };
     if (!wakeup_attempted_) {
-        try {
-            if (reasons_ & k_in_error) {
+        if (reasons_ & k_in_error) {
+            try {
                 state.controller_->reset_errors();
+            } catch (const std::exception& ex) {
+                fail_pending(ex.what());
+                return unresettable_error();
             }
+        }
+        try {
             if (reasons_ & k_servo_off) {
                 state.controller_->turn_servo_power_on();
             }
@@ -171,6 +188,9 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     } else {
         wakeup_attempted_ = false;
         fail_pending("not-ready bits did not clear within grace period");
+        if (reasons_ & k_in_error) {
+            return unresettable_error();
+        }
     }
     return std::nullopt;
 }

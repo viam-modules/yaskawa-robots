@@ -304,6 +304,8 @@ struct State {
     std::atomic<bool> drive_powered;
     std::atomic<bool> in_error;
     std::atomic<robot_mode_t> mode;  // robot_mode_t (0=unknown, 1=teach, 2=play, 3=remote)
+    // When the last status packet arrived; the epoch until the first one.
+    std::atomic<std::chrono::steady_clock::time_point> last_update{std::chrono::steady_clock::time_point{}};
     // Written and read only by UpdateState, which runs solely on the UDP receive coroutine.
     std::vector<int32_t> last_error_codes;
     explicit State();
@@ -708,6 +710,20 @@ class YaskawaController : public std::enable_shared_from_this<YaskawaController>
     bool try_begin_flash();
     void end_flash();
 
+    /// One reason the arm will not accept a move. Clients branch on `reason`; `message` is for
+    /// people and its wording may change.
+    struct not_ready_reason {
+        std::string reason;
+        std::string message;
+    };
+
+    /// Why a move would be rejected right now, or empty when one would be accepted. Conditions the
+    /// module clears itself before a move (servo power, motion mode, a resettable error) are not
+    /// reasons. Also not ready when the controller has stopped sending status updates, though a move
+    /// is still accepted then. Reads only what the FSM has already published to this object, so it never waits on
+    /// the controller and is safe while a flash tears down and rebuilds the FSM.
+    std::vector<not_ready_reason> not_ready_reasons() const;
+
    private:
     class state_;
     friend class state_;
@@ -794,6 +810,16 @@ class YaskawaController : public std::enable_shared_from_this<YaskawaController>
     // Held while someone is flashing this controller; see try_begin_flash.
     std::atomic<bool> flash_in_flight_{false};
 
+    // What not_ready_reasons reports, published by the FSM in publish_status_. It lives here rather
+    // than on the FSM because disconnect() destroys fsm_ and connect() rebuilds it from another
+    // thread, so a status read must never go through fsm_. This is the FSM's not-ready mask (0 when
+    // ready), or empty while disconnected or before the first status of a connection is evaluated.
+    // One atomic, so a reader cannot pair one state's connectedness with another's mask.
+    std::atomic<std::optional<uint8_t>> status_mask_{std::nullopt};
+
+    // How old the last status packet can be before not_ready_reasons stops trusting it.
+    static constexpr std::chrono::seconds k_status_max_age{2};
+
     static bool is_status_command(message_type_t type);
     Message create_status_response_from_cache(message_type_t requested_type) const;
     GoalAcceptedMessage send_goal_(uint32_t group_index,
@@ -840,6 +866,11 @@ class YaskawaController::state_ {
     std::string describe() const;
     bool is_any_moving() const;
     bool is_disconnected() const;
+
+    /// The reasons a connected controller with this not-ready mask would reject a move; see
+    /// YaskawaController::not_ready_reasons. `mode` is the pendant mode, which only words the
+    /// message for a pendant out of remote.
+    static std::vector<not_ready_reason> reasons_for_mask(uint8_t mask, robot_mode_t mode);
 
     std::future<void> enqueue_move_request(uint32_t group_index,
                                            uint32_t axes_controlled,
@@ -1003,6 +1034,9 @@ class YaskawaController::state_ {
         using state_event_handler_base_<state_independent_>::handle_event;
 
         not_ready_mask reasons_;
+        // False while `reasons_` is the placeholder a new connection starts with, rather than
+        // something the controller reported.
+        bool status_evaluated_{true};
         int recovery_attempts_{0};
         // Tracks the move-request wake-up. Each auto-recoverable bit set in `reasons_` triggers
         // its corresponding recovery call (reset_errors / turn_servo_power_on / setMotionMode)
@@ -1064,6 +1098,9 @@ class YaskawaController::state_ {
 
     template <typename Event>
     void emit_event_(Event&& event);
+
+    /// Copy the current state's not-ready mask to the controller for not_ready_reasons.
+    void publish_status_();
 
     std::chrono::milliseconds get_timeout_() const;
     static std::string describe_state_(const state_variant_& sv);

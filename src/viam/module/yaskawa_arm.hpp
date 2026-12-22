@@ -108,7 +108,7 @@ class YaskawaArm final : public Arm, public std::enable_shared_from_this<Yaskawa
     /// positions that will contain joint waypoints
     ProtoStruct do_command(const ProtoStruct& command) override;
 
-    /// @brief Get the status of the arm.
+    /// @brief Reports whether the arm will accept a move and, if not, why.
     ProtoStruct get_status() override;
 
     /// @brief Get the optional features supported by the arm. Manual mode is not
