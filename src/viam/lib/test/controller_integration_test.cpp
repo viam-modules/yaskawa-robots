@@ -955,7 +955,6 @@ std::vector<std::string> reason_codes(const std::vector<robot::YaskawaController
     return codes;
 }
 
-// The FSM publishes its mask once per cycle, so poll until the reasons settle on `expected`.
 std::vector<std::string> wait_for_reasons(const std::shared_ptr<robot::YaskawaController>& controller,
                                           const std::vector<std::string>& expected,
                                           std::chrono::milliseconds timeout = std::chrono::seconds(3)) {
@@ -972,7 +971,6 @@ std::vector<std::string> wait_for_reasons(const std::shared_ptr<robot::YaskawaCo
 
 BOOST_FIXTURE_TEST_CASE(conditions_the_module_clears_are_not_reasons, ControllerFixture, *boost::unit_test::timeout(15)) {
     connect();
-    // The mock starts with servo power off and motion not possible, which a move wakes from.
     test::wait_for_state(controller, "independent(servo_off, motion_blocked)");
     BOOST_REQUIRE_EQUAL(controller->describe_state(), "independent(servo_off, motion_blocked)");
     BOOST_CHECK(controller->not_ready_reasons().empty());
@@ -1019,7 +1017,7 @@ BOOST_FIXTURE_TEST_CASE(estop_and_operator_control_together, ControllerFixture, 
     BOOST_CHECK(wait_for_reasons(controller, expected) == expected);
 }
 
-// A flash tears the FSM down with disconnect() and rebuilds it with connect(), the same as here.
+// A flash also goes through disconnect() and connect().
 BOOST_FIXTURE_TEST_CASE(disconnected_replaces_every_other_reason, ControllerFixture, *boost::unit_test::timeout(15)) {
     connect();
     test::drive_mock_to_ready(controller);
@@ -1151,7 +1149,6 @@ BOOST_AUTO_TEST_CASE(unreachable_controller_is_disconnected, *boost::unit_test::
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     BOOST_CHECK(reason_codes(ctrl->not_ready_reasons()) == std::vector<std::string>{"disconnected"});
 
-    // Also covers a controller whose FSM has been torn down.
     ctrl->disconnect();
     BOOST_CHECK(reason_codes(ctrl->not_ready_reasons()) == std::vector<std::string>{"disconnected"});
 

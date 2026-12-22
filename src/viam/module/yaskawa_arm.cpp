@@ -1059,8 +1059,7 @@ ProtoStruct YaskawaArm::flash_firmware_(bool force) {
 }
 
 ProtoStruct YaskawaArm::get_status() {
-    // No config_mutex_: robot_ is fixed for this arm's lifetime (a reconfigure builds a new arm),
-    // and a flash holds the lock exclusively for minutes, which is exactly when status matters.
+    // No config_mutex_: a flash holds it for minutes, and robot_ is fixed for this arm's lifetime.
     using viam::sdk::ProtoValue;
     const auto reasons = robot_->not_ready_reasons();
 

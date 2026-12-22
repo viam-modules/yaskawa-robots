@@ -739,8 +739,7 @@ awaitable<void> UdpRobotSocket::receive_messages(std::shared_ptr<Session> sessio
             const size_t bytes_received =
                 co_await session->socket_.async_receive_from(boost::asio::buffer(buffer), sender_endpoint, use_awaitable);
 
-            // Caught per datagram: anything can send to this port, and leaving the loop would stop
-            // status updates for as long as the connection lasts.
+            // Caught per datagram, so a bad one does not end status updates for the whole connection.
             try {
                 buffer.resize(bytes_received);
                 const Message message = parse_message(buffer);
@@ -755,8 +754,7 @@ awaitable<void> UdpRobotSocket::receive_messages(std::shared_ptr<Session> sessio
                         save_to_cache_(session->group_status_, group_index, message);
                     }
                 } else if (message.header.message_type == MSG_ROBOT_STATUS) {
-                    // Before the cache, so a mask the FSM computes from the cached packet is never
-                    // newer than the state not_ready_reasons reads alongside it.
+                    // Before the cache, so the FSM's mask is never newer than robot_state_.
                     session->robot_state_->UpdateState(RobotStatusMessage(message));
                     const std::lock_guard lock(session->status_mutex_);
                     save_to_single_cache_(session->robot_status_, message);
@@ -1124,7 +1122,7 @@ void YaskawaController::disconnect() {
         tcp->disconnect();
     }
     fsm_.reset();
-    // Only now: until the worker is joined, its last event could publish a mask over this.
+    // After the worker is joined, or its last event could overwrite this.
     status_mask_.store(std::nullopt, std::memory_order_release);
     if (broadcast_listener_) {
         broadcast_listener_->stop();

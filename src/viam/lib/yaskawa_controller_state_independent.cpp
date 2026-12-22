@@ -79,8 +79,8 @@ std::optional<YaskawaController::state_::event_variant_> YaskawaController::stat
     if (mask & k_in_error && state.controller_->enable_auto_error_recovery_) {
         constexpr int k_max_reset_attempts = 3;
         if (recovery_attempts_ < k_max_reset_attempts) {
-            // A reset the controller refuses is still an attempt. Letting it throw would also skip
-            // the rest of the cycle, and with it the heartbeat that notices a dead connection.
+            // A refused reset is still an attempt. Letting it throw would skip pending moves and the
+            // heartbeat.
             ++recovery_attempts_;
             try {
                 state.controller_->reset_errors();
